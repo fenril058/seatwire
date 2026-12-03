@@ -25,6 +25,17 @@ sourceのない入力では、そのUUIDのresumeと新規UUIDを区別できな
 キーは実在するworktree rootの絶対パスとし、realpathで同一になる重複は拒否する。
 設定がない場合と、不正・読取不能な場合を区別する。
 不正な設定は未設定として扱わない。
+設定後にrootが存在しなくなった場合も不正な設定とし、Hook入力cwdにかかわらず通常起動の登録を停止する。
+対応のないディレクトリや既存UUIDのresumeも止まる。
+消えたrootを対応なしとして扱うと、rootを誤記したときに、その配下のセッションがdefaultへ黙って登録されるためである。
+この停止のエラーは設定ファイルのパスと該当するrootを示し、エントリを直すか外すまで回復しない。
+worktreeを削除する前に、該当するエントリを外す。
+managed launchの登録は設定を読まないため影響を受けない。
+
+`doctor` の `projects` は、Gitを呼ばずに設定ファイルのパス、状態、各rootを解決できるかを返す。
+状態は `missing`、`ok`、`invalid`、`root-unavailable` で、後の2つは通常起動の登録が停止する状態である。
+`ok` でもHook実行時のGit観測は別に失敗し得る。
+doctorは自身の環境の `XDG_CONFIG_HOME` で設定ファイルを選ぶため、Hookの環境と異なれば結果も異なる。
 
 Hook入力cwdを正規化し、Gitの `rev-parse --show-toplevel` でそのworktree rootを求める。
 継承されたGIT_DIR / GIT_WORK_TREE / GIT_CONFIG_*等はGit子プロセスから除き、別のcheckoutや設定に誘導されないようにする。

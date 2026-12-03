@@ -12,7 +12,7 @@ import { submitRegistration, reconcileRegistrations, waitReady } from './registr
 import { tick } from './notify.mjs';
 import { startWorker, workerStatus } from './worker.mjs';
 import { sessionId, automaticName, currentIdentity, projectPath } from './context.mjs';
-import { projectTeam } from './projects.mjs';
+import { projectTeam, projectSettings } from './projects.mjs';
 function absolute(v) { if (!isAbsolute(v || '') || /[\x00-\x1f]/.test(v)) throw Error('invalid absolute path'); return v; }
 export function registration(kind, input={}, env=process.env) {
   if (!['codex','claude-code'].includes(kind)) throw Error('unknown agent kind');
@@ -101,7 +101,7 @@ SessionStart automatically assigns an identity; explicit team/name override it.`
       case 'ack': result={marked:store.ack(team,who,p.map(Number))}; break;
       case 'retry': result=store.retry(team,p[0]); break;
       case 'status': result={agents:store.status(),launches:launchStatus(store)}; break;
-      case 'doctor': result={node:process.version,state:dirname(store.path),schema:2,agents:store.status(),codexQueue:spawnSync(process.env.SEATWIRE_CODEX || 'codex',['queue','--help'],{timeout:5000,encoding:'utf8'}).status===0,claudeVersion:spawnSync('claude',['--version'],{timeout:5000,encoding:'utf8'}).stdout?.trim() || 'unavailable',notice:'Transport success does not prove agent consumption; see docs/VALIDATION.md.'}; break;
+      case 'doctor': result={node:process.version,state:dirname(store.path),schema:2,agents:store.status(),projects:projectSettings(),codexQueue:spawnSync(process.env.SEATWIRE_CODEX || 'codex',['queue','--help'],{timeout:5000,encoding:'utf8'}).status===0,claudeVersion:spawnSync('claude',['--version'],{timeout:5000,encoding:'utf8'}).stdout?.trim() || 'unavailable',notice:'Transport success does not prove agent consumption; see docs/VALIDATION.md.'}; break;
       case 'daemon': {
         let stop=false;
         process.on('SIGTERM',()=>{stop=true;}); process.on('SIGINT',()=>{stop=true;});
