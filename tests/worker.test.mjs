@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/store.mjs';
 import { witness, pidNamespace } from '../src/identity.mjs';
 import { workerStatus, startWorker, observeWorker, MAX_WORKER_BYTES, MAX_WORKER_FILES, HEARTBEAT_INTERVAL_MS, HEARTBEAT_STALE_MS } from '../src/worker.mjs';
@@ -34,8 +35,8 @@ function fixture(t) {
     writeFileSync(join(dir,'workers',`${r.id}.json`),JSON.stringify(r),{mode:0o600});
     return r;
   };
-  const daemon=()=>{
-    const child=spawn(process.execPath,['src/cli.mjs','--state-home',base,'daemon'],{env,stdio:'ignore'});
+  const daemon=(extraEnv={},stdio='ignore')=>{
+    const child=spawn(process.execPath,['src/cli.mjs','--state-home',base,'daemon'],{env:{...env,...extraEnv},stdio});
     child.closed=new Promise((resolve,reject)=>{child.once('exit',resolve);child.once('error',reject);});
     children.push(child);return child;
   };
@@ -195,8 +196,8 @@ test('daemon --once is recorded as a single run rather than a continuous worker'
   assert.deepEqual(snapshot(store),before);
 });
 
-async function waitFor(read) {
-  const end=Date.now()+10000;
+async function waitFor(read,ms=10000) {
+  const end=Date.now()+ms;
   do { const result=read();if(result) return result;await new Promise(r=>setTimeout(r,25)); } while(Date.now()<end);
   assert.fail('timed out waiting for isolated daemon');
 }
@@ -224,6 +225,29 @@ test('two real daemons retain separate heartbeats through updates, graceful stop
   assert.ok(status.records.some(r=>r.reason==='loop-ended'));
   assert.ok(status.records.some(r=>r.reason==='process-exited'));
   assert.deepEqual(snapshot(store),before);
+});
+
+test('a writer lock longer than busy_timeout does not end the daemon, which notifies after the lock', {timeout:30000},async t=>{
+  const {dir,store,daemon}=fixture(t);
+  const fake=join(dir,'queue');
+  writeFileSync(fake,`#!${process.execPath}\nconsole.log('Queued message 12345678-1234-4123-8123-123456789abc for thread '+process.argv[4]+'.');\n`,{mode:0o700});
+  const target=JSON.parse(store.db.prepare("SELECT target FROM agents WHERE name='receiver'").get().target);
+  store.register('test','receiver','codex',{...target,home:dir});
+  const child=daemon({SEATWIRE_CODEX:fake},['ignore','ignore','pipe']);
+  let stderr='';child.stderr.on('data',d=>{stderr+=d;});
+  await waitFor(()=>workerStatus(dir).records.some(r=>r.state==='recent'));
+  // Another connection holds the writer lock until the daemon warns that its 5 s busy_timeout expired, or exits.
+  // A fixed delay fails when the daemon starts waiting late; the holder itself waits out the daemon's short transactions.
+  const holder=new DatabaseSync(join(dir,'messages.sqlite3'));let locked=false;
+  try {
+    holder.exec('PRAGMA busy_timeout=5000');holder.exec('BEGIN IMMEDIATE');locked=true;
+    await waitFor(()=>child.exitCode!==null || /notification worker retries/.test(stderr),20000);
+  } finally { if(locked) holder.exec('ROLLBACK');holder.close(); }
+  assert.equal(child.exitCode,null,stderr);assert.match(stderr,/database is locked; notification worker retries/);
+  const id=store.send('test','sender','receiver','after the lock');
+  await waitFor(()=>store.status().find(r=>r.name==='receiver').notified===id);
+  assert.equal(store.inbox('test','receiver')[0].read_at,null);
+  child.kill('SIGTERM');assert.equal(await child.closed,0);
 });
 
 test('doctor and status share diagnostics without treating recent activity as message consumption',t=>{
