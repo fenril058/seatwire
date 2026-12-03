@@ -20,6 +20,9 @@ const SANDBOX_HINT = 'seatwire never changes sandbox settings; see README for gr
 function denied(message, cause) { return Object.assign(Error(message), { cause }); }
 // SQLITE_PERM, SQLITE_READONLY and SQLITE_CANTOPEN, including their extended codes.
 const sqliteAccessError = e => e?.code === 'ERR_SQLITE_ERROR' && [3, 8, 14].includes(e.errcode & 0xff);
+// SQLITE_BUSY, including extended codes, reports a lock held by another connection; a later retry can succeed.
+// SQLITE_LOCKED reports a conflict within this connection, which no wait resolves, so it is not included.
+export const sqliteBusyError = e => e?.code === 'ERR_SQLITE_ERROR' && (e.errcode & 0xff) === 5;
 export class Store {
   constructor(dir = statePath()) {
     process.umask(0o077);
