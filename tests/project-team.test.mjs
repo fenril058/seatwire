@@ -222,3 +222,38 @@ test('a valid nested unconfigured repository does not inherit its enclosing work
   const r=f.hook(randomUUID(),{cwd:nested,input:{source:undefined}});
   assert.equal(r.status,0,r.stderr);assert.equal(f.rows()[0].team,'default');
 });
+
+test('a missing configured root names its settings entry and refuses registration in every directory',t=>{
+  const f=fixture(t),gone=join(f.dir,'removed-worktree'),file=join(f.config,'seatwire/projects.json');
+  mkdirSync(gone);f.map({[f.worktree]:'trial',[gone]:'other'});rmSync(gone,{recursive:true});
+  const registered=randomUUID();f.store.register('original','reviewer','codex',{...f.target(registered),...exitedProcess(t)});
+  const before=f.rows();
+  // The policy stays fail-closed; only the diagnosis changes. Unrelated, configured and resumed inputs are all refused.
+  for(const [session,source,cwd] of [[registered,'resume',f.repo],[randomUUID(),'startup',f.repo],[randomUUID(),'startup',f.worktree]]) {
+    const r=f.hook(session,{cwd,source});
+    assert.equal(r.status,1);assert.deepEqual(f.rows(),before);
+    assert.ok(r.stderr.includes(file),r.stderr);assert.ok(r.stderr.includes(gone),r.stderr);assert.match(r.stderr,/remove/);
+  }
+});
+
+test('doctor reports project-team settings and root availability without Git or mailbox changes',t=>{
+  const f=fixture(t),gone=join(f.dir,'removed-worktree'),file=join(f.config,'seatwire/projects.json'),bin=join(f.dir,'bin');
+  mkdirSync(bin);for(const cmd of ['codex','claude']) writeFileSync(join(bin,cmd),`#!${process.execPath}\nconsole.log('fixture');\n`,{mode:0o700});
+  // PATH holds only these stubs, so a Git call would fail instead of passing unnoticed.
+  const env={...process.env,XDG_CONFIG_HOME:f.config,PATH:bin,SEATWIRE_CODEX:join(bin,'codex'),SEATWIRE_TEAM:'',SEATWIRE_NAME:'',CODEX_THREAD_ID:'',CLAUDE_SESSION_ID:'',CLAUDE_CODE_SESSION_ID:''};
+  const doctor=()=>{
+    const r=spawnSync(process.execPath,[cli,'--state-home',f.state,'doctor'],{env,encoding:'utf8',timeout:10000});
+    assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout).projects;
+  };
+  const before=f.rows();
+  assert.deepEqual(doctor(),{settings:file,state:'missing'});
+  mkdirSync(gone);f.map({[f.worktree]:'trial',[gone]:'other'});
+  assert.deepEqual(doctor(),{settings:file,state:'ok',roots:[{root:f.worktree,team:'trial',available:true},{root:gone,team:'other',available:true}]});
+  rmSync(gone,{recursive:true});
+  const unavailable=doctor();
+  assert.equal(unavailable.state,'root-unavailable');assert.ok(unavailable.error.includes(gone),unavailable.error);
+  assert.deepEqual(unavailable.roots,[{root:f.worktree,team:'trial',available:true},{root:gone,team:'other',available:false,reason:'ENOENT'}]);
+  writeFileSync(file,'{',{mode:0o600});
+  const invalid=doctor();assert.equal(invalid.state,'invalid');assert.ok(invalid.error.includes(file),invalid.error);
+  assert.deepEqual(f.rows(),before);
+});
