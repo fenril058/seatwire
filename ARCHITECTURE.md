@@ -48,6 +48,10 @@ Notification progress is distinct from explicit read receipts.
 Transactional leases serialize workers and expire after crashes; session generations fence stale updates.
 Transport completion is not proof that an agent read a message.
 An ambiguous transport failure may repeat a nudge; exactly-once external delivery is not claimed.
+The daemon loop treats SQLITE_BUSY that outlasts the busy timeout as transient: it warns once per episode and retries on the next cycle instead of exiting.
+A completion write that fails this way can leave a successful notification unrecorded, so the nudge may repeat.
+SQLITE_LOCKED reports a conflict within one connection, which waiting does not resolve, so it ends the process like other errors.
+A lock timeout while the daemon opens the store at startup, or in `daemon --once`, also ends the process.
 
 ## Upstream findings
 

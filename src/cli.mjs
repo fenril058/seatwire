@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { Store } from './store.mjs';
+import { Store, sqliteBusyError } from './store.mjs';
 import { ancestor, witness, socketWitness, pidNamespace } from './identity.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch, despawn, launchStatus } from './spawn.mjs';
@@ -103,13 +103,21 @@ SessionStart automatically assigns an identity; explicit team/name override it.`
       case 'status': result={agents:store.status(),launches:launchStatus(store)}; break;
       case 'doctor': result={node:process.version,state:dirname(store.path),schema:2,agents:store.status(),projects:projectSettings(),codexQueue:spawnSync(process.env.SEATWIRE_CODEX || 'codex',['queue','--help'],{timeout:5000,encoding:'utf8'}).status===0,claudeVersion:spawnSync('claude',['--version'],{timeout:5000,encoding:'utf8'}).stdout?.trim() || 'unavailable',notice:'Transport success does not prove agent consumption; see docs/VALIDATION.md.'}; break;
       case 'daemon': {
-        let stop=false;
+        let stop=false, busy=false;
         process.on('SIGTERM',()=>{stop=true;}); process.on('SIGINT',()=>{stop=true;});
         const worker=startWorker(dirname(store.path),{once:v.once});
         try {
           do {
             worker.update();
-            reconcileRegistrations(store); const work=await tick(store);
+            let work=false;
+            try {
+              reconcileRegistrations(store); work=await tick(store);
+              if(busy) { busy=false; console.error('seatwire: state database lock released; notification worker resumed'); }
+            } catch(error) {
+              // A lock held past busy_timeout must not end a manually started daemon; --once still reports it.
+              if(v.once || !sqliteBusyError(error)) throw error;
+              if(!busy) { busy=true; console.error(`seatwire: ${error.message}; notification worker retries while another writer holds the state database`); }
+            }
             worker.update();
             if(v.once) break;
             if(!work) await new Promise(r=>setTimeout(r,1000));

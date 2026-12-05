@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { Store } from '../src/store.mjs';
+import { Store, sqliteBusyError } from '../src/store.mjs';
 import { witness, socketWitness } from '../src/identity.mjs';
 import { currentProcess } from './fixtures/process.mjs';
 import { tick } from '../src/notify.mjs';
@@ -111,6 +111,19 @@ test('unwritable state names the directory and the sandbox instead of a bare I/O
   chmodSync(state,0o700);
   const reopened=new Store(state);t.after(()=>reopened.close());
   assert.equal(reopened.db.prepare('SELECT count(*) AS n FROM agents').get().n,1);
+});
+test('a lock held by another connection is retryable, but a conflict within one connection is not',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'seatwire-busy-')),path=join(dir,'db.sqlite3');
+  const own=new DatabaseSync(path),other=new DatabaseSync(path);
+  t.after(()=>{own.close();other.close();rmSync(dir,{recursive:true,force:true});});
+  own.exec('PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES (1),(2)');
+  own.exec('BEGIN IMMEDIATE');
+  assert.throws(()=>other.exec('BEGIN IMMEDIATE'),e=>e.errcode===5 && sqliteBusyError(e));
+  own.exec('ROLLBACK');
+  // Dropping a table that this connection is still reading conflicts within the connection.
+  const reading=own.prepare('SELECT x FROM t').iterate();reading.next();
+  assert.throws(()=>own.exec('DROP TABLE t'),e=>e.errcode===6 && !sqliteBusyError(e));
+  reading.return();
 });
 test('send and reply tell the sender whether the recipient can be notified, not that it read the message',t=>{
   const {s,dir}=fixture(t);
