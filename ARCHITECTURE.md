@@ -130,6 +130,8 @@ Project matching uses canonical directories, without Git or shell dependencies.
 Optional project-team routing is separate: it uses Git to identify the worktree root from Hook input cwd, without changing target.project or peers filtering.
 Only configured worktrees require recognized SessionStart sources and reject unresolvable resume or compact events.
 Unconfigured worktrees retain legacy source-free registration, including its inability to recover UUID associations removed by target clearing.
+A configured root that no longer resolves is invalid configuration: ordinary registration is refused in every directory, and the error names the settings file and the entry.
+doctor reports the settings state and whether each configured root resolves, without running Git.
 See [Project team selection](docs/PROJECT_TEAMS.md) for the compatibility boundary.
 Explicit offline identities continue to work.
 Reply validates the original recipient and commits a new message without acknowledging the original.
