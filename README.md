@@ -2,7 +2,7 @@
 
 Claude Code と Codex CLI の間でメッセージを交換する、Linux / WSL 向け CLI です。
 暫定名は seatwire です。
-Node.js 24 の組み込み SQLite を使い、実行コードと永続データを分離します。
+Node.js 24 以降の組み込み SQLite を使い、実行コードと永続データを分離します。
 
 現状は初期実装です。
 送受信・既読・並行アクセス・通知 I/O・tmux 操作・Home Manager の撤去を自動テストしています。
@@ -19,7 +19,8 @@ nix flake check
 ./result/bin/seatwire --help
 ```
 
-Nix を使わない開発時は Node.js 24 と tmux が必要です。
+Nix の package と開発 shell は Node.js 26 を使います。
+Nix を使わない開発時は Node.js 24 以降と tmux が必要です。
 `npm install` は不要です。
 
 ```sh

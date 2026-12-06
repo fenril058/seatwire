@@ -13,7 +13,7 @@
       packages = each (system: let pkgs = nixpkgs.legacyPackages.${system}; in {
         default = pkgs.stdenvNoCC.mkDerivation {
           pname = "seatwire"; version = "0.1.0"; src = ./.;
-          nativeBuildInputs = [ pkgs.makeWrapper pkgs.nodejs_24 pkgs.tmux pkgs.git ];
+          nativeBuildInputs = [ pkgs.makeWrapper pkgs.nodejs_26 pkgs.tmux pkgs.git ];
           doCheck = true;
           checkPhase = "node --test tests/*.test.mjs";
           installPhase = ''
@@ -21,7 +21,7 @@
             cp -r src vendor $out/lib/seatwire/
             cp -r skills $out/share/seatwire/
             cp README.md ARCHITECTURE.md THIRD_PARTY.md LICENSE $out/share/seatwire/
-            makeWrapper ${pkgs.nodejs_24}/bin/node $out/bin/seatwire \
+            makeWrapper ${pkgs.nodejs_26}/bin/node $out/bin/seatwire \
               --add-flags $out/lib/seatwire/src/cli.mjs \
               --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.tmux pkgs.git ]}
           '';
@@ -41,14 +41,14 @@
         }).activationPackage;
       in {
         package = self.packages.${system}.default;
-        node26 = self.packages.${system}.default.overrideAttrs (_: {
-          nativeBuildInputs = with nixpkgs.legacyPackages.${system}; [ makeWrapper nodejs_26 tmux git ];
-          # Compatibility check only; the pinned 26.12.1 predates the LTS release.
+        node24 = self.packages.${system}.default.overrideAttrs (_: {
+          nativeBuildInputs = with nixpkgs.legacyPackages.${system}; [ makeWrapper nodejs_24 tmux git ];
+          # Compatibility check only; package.json still accepts Node.js 24.
         });
         home-manager = hm { };
         home-manager-codex-hooks = hm { programs.seatwire.codexHooksFile = true; };
         home-manager-claude-plugin = hm { programs.seatwire.claudePlugin = true; };
       });
-      devShells = each (system: { default = nixpkgs.legacyPackages.${system}.mkShell { packages = [ nixpkgs.legacyPackages.${system}.nodejs_24 ]; }; });
+      devShells = each (system: { default = nixpkgs.legacyPackages.${system}.mkShell { packages = [ nixpkgs.legacyPackages.${system}.nodejs_26 ]; }; });
     };
 }

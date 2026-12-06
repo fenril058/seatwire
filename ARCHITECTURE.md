@@ -1,6 +1,6 @@
 # seatwire architecture
 
-## Decision: JavaScript on Node.js 24
+## Decision: JavaScript on Node.js 24 or later
 
 Use JavaScript ESM and the built-in `node:sqlite` API.
 No npm dependencies or runtime installers are required.
@@ -144,9 +144,9 @@ Linux process witnesses and Unix ownership checks remain platform-specific.
 The discovery layer adds no new /proc, tmux or shell dependency; native Windows still needs process, ACL and notification adapters and is not supported yet.
 Runtime validation protects session metadata and received-message IDs; this revision does not claim static type checking across the existing JavaScript codebase.
 
-The default runtime remains the pinned Node.js 24.
-The additional node26 flake check runs the same suite with pinned Node.js 26.12.1.
-That version predates the 26.13.0 LTS transition, so switching the default requires a newer pinned input and live adapter verification.
+The default runtime is Node.js 26 LTS from the pinned nixpkgs input.
+The additional node24 flake check runs the same suite on Node.js 24, which package.json still accepts.
+A consumer whose seatwire input follows its own nixpkgs, such as a Home Manager configuration, runs the Node.js 26 release of that nixpkgs instead of this pin.
 
 ## Collaboration responsibilities
 
