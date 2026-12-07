@@ -252,7 +252,8 @@ managed agent はホストの登録完了を待ってから送受信してくだ
 | `unknown` | 記録を読めない、形式や時刻が不正、または観測が不完全で他の状態を確定できない |
 
 `records` は起動ごとの判定を返し、各行の `online` は記録されたプロセスの生存確認結果です。
-PID namespace が違う場合、`/proc` の可視性を確認できない場合、権限エラーでは `online: null` にします。
+同じ boot で PID namespace が違う場合、`/proc` の可視性を確認できない場合、権限エラーでは `online: null` にします。
+以前の boot の記録は、PID namespace によらず `online: false` です。
 ループ終了直後は、`state: stopped` でもプロセス自体がまだ存在する場合があります。
 複数 worker は個別に評価するため、1つが終了しても他の最近の活動を打ち消しません。
 
