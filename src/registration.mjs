@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { name, alive, socketWitness, pidNamespace } from './identity.mjs';
 import { readLaunch, observeServer, registrationDetail } from './spawn.mjs';
@@ -32,10 +31,7 @@ export function submitRegistration(store, team, who, kind, launchId, input, env 
     // Pending requests bind the conversation before host validation publishes a target.
     // Commit revocation before reporting rejection; throwing inside tx would undo it.
     if (sessions.some(session => session !== payload.session)) {
-      store.setLaunchRegistration(team, who, {registrationRevoked: true});
-      store.db.prepare('UPDATE agents SET target=NULL,generation=?,lease=NULL,lease_until=0,error=? WHERE team=? AND name=?')
-        .run(randomUUID(),'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch',team,who);
-      store.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(launchId);
+      store.revokeLaunchRegistration(team, who, launchId);
       rejected = 'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch; unread mailbox retained';
       return;
     }
@@ -43,9 +39,7 @@ export function submitRegistration(store, team, who, kind, launchId, input, env 
       store.setLaunchRegistration(team, who, {mailboxSession: payload.session});
     }
     if (target?.launchId === launchId) return; // Duplicate SessionStart preserves progress.
-    store.db.prepare(`INSERT INTO pending_registrations(launch_id,team,name,payload,created) VALUES(?,?,?,?,?)
-      ON CONFLICT(launch_id) DO UPDATE SET payload=excluded.payload,error=NULL,created=excluded.created`)
-      .run(launchId,team,who,encoded,Date.now());
+    store.requestRegistration(launchId, team, who, encoded);
   });
   if (rejected) throw Error(rejected);
 }
@@ -67,8 +61,7 @@ export function reconcileRegistrations(store) {
       else target.socketWitness = socketWitness(target.socket);
       store.register(request.team,request.name,launch.kind,target,{record,payload:request.payload});
     } catch (error) {
-      store.db.prepare('UPDATE pending_registrations SET error=? WHERE launch_id=? AND payload=?')
-        .run(error.message,request.launch_id,request.payload);
+      store.failRegistrationRequest(request.launch_id, request.payload, error.message);
     }
   }
 }
