@@ -506,3 +506,8 @@ A read-only query of the production database found 91 targets, all recording a P
 The 24 targets of the current boot all recorded the namespace of the running notification worker, and every target recording another namespace belonged to a previous boot.
 No worker, Home Manager generation, hook trust or real agent session was operated on.
 Real agents have not run this revision.
+
+The display regression starts an observer under the Node permission model that cannot read the live owner's procfs entry in the same PID namespace.
+Before the change, status reported the owner as offline with online false, peers omitted it and send reported that the recipient was not running.
+After the change, status reports online null with a pending notification, peers lists the owner with online null and send reports a pending notification.
+Existing tests that stand for an exited target with a malformed witness still see it as offline, unchanged.

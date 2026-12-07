@@ -167,7 +167,8 @@ The current adapter registration code still lives partly in cli.mjs; extracting 
 Mailbox identity and process availability are separate facts.
 The authoritative session UUID selects a durable mailbox even if the process has exited or is hidden by a PID namespace.
 This does not authorize a notification to a dead process: the host worker still checks the full process witness and socket identity before every delivery.
-New targets record their Linux PID namespace; peers/status return online=null when the caller cannot compare that namespace or the target is a shared Codex app-server, and peers retain these candidates with unknown availability.
+New targets record their Linux PID namespace; peers/status return online=null when the caller cannot compare that namespace, cannot observe the process, or the target is a shared Codex app-server, and peers retain these candidates with unknown availability.
+A target with a malformed witness stays offline, because it can never identify a live process.
 Old targets lacking namespace metadata retain the previous online-display behavior; an observation error may still appear as offline on that legacy display path.
 This display compatibility does not establish ownership or authorize target changes.
 Within the same boot, re-running a hook does not automatically refresh a namespace-less target: only an exact target replay remains idempotent, and ownership changes remain blocked without the required evidence.
@@ -176,7 +177,7 @@ This assumes state on a single Linux host and its genuine kernel boot ID; databa
 Within the same boot, the ownership observer still rejects unobservable or namespace-less targets, while exact target replays and mailbox reads remain available.
 Despawn can forget a previous-boot launch without touching a process or socket only when its server (or starter) and every recorded process have valid previous-boot witnesses; mixed or malformed evidence is retained.
 See [ownership protection](docs/OWNERSHIP.md) for the compatibility boundary.
-Delivery, online display and launch checks use the same process observation but count only a verified process as alive.
+Delivery, online display and launch checks use the same process observation; delivery and launch checks count only a verified process as alive.
 They therefore never compare a PID recorded in another namespace, and a process awaiting reaping is not alive.
 Only a record without a PID namespace keeps comparing its witness in the observer's namespace, so delivery to such a target does not stop before the session registers again.
 

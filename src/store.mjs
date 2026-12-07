@@ -4,7 +4,7 @@ import { join, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { projectPath, automaticName } from './context.mjs';
-import { name, alive, pidNamespace, sharedCodexProcess } from './identity.mjs';
+import { name, alive, pidNamespace, sharedCodexProcess, observeProcess } from './identity.mjs';
 import { requireObservedOwnership } from './ownership.mjs';
 export function statePath() {
   const base = process.env.XDG_STATE_HOME || join(homedir(), '.local/state');
@@ -309,6 +309,12 @@ export class Store {
   }
   targetOnline(team, who, target) {
     if (target.pidNamespace && target.pidNamespace !== pidNamespace()) return null;
+    // A process this observer cannot see is unknown, not exited. A malformed record never
+    // identifies a live process, and a record without a PID namespace keeps the earlier display.
+    if (target.pidNamespace) {
+      const {state,reason}=observeProcess(target);
+      if (state==='unknown' && reason!=='invalid-process-record') return null;
+    }
     if (!this.targetAlive(team,who,target)) return false;
     return sharedCodexProcess(target.pid) === false ? true : null;
   }

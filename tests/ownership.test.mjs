@@ -60,6 +60,24 @@ for(const action of ['replace','offline','resume','launch','despawn','despawn-st
   else assert.match(result.error||'',/cannot verify .*ownership/);
 });
 
+test('observation denied: status, peers and send report the target as unknown, not exited',t=>{
+  const base=mkdtempSync(join(tmpdir(),'sw-display-')),store=new Store(join(base,'seatwire'));
+  t.after(()=>{store.close();rmSync(base,{recursive:true,force:true});});
+  // The owner is this live test process, which the restricted observer cannot read.
+  const old={...currentProcess(),session:randomUUID(),project:base,home:base};
+  store.register('test','owner','codex',old);store.register('test','sender','codex');
+  store.send('test','sender','owner','unread');
+  const input=join(base,'input.json');writeFileSync(input,JSON.stringify({base,old}));
+  mkdirSync(join(base,'home'));mkdirSync(join(base,'runtime'));
+  const child=spawnSync(posixShell,['tests/fixtures/restricted-node.sh',process.execPath,resolve('.'),base,resolve('tests/fixtures/target-display.mjs'),input],{encoding:'utf8',env:{HOME:join(base,'home'),PATH:'/usr/bin:/bin',XDG_RUNTIME_DIR:join(base,'runtime'),CODEX_HOME:join(base,'home')},timeout:8000});
+  assert.equal(child.status,0,child.stderr);assert(!child.error,child.error?.message);
+  const result=JSON.parse(child.stdout);
+  assert.equal(result.denied,'ERR_ACCESS_DENIED');assert(result.namespaceSame);
+  assert.deepEqual(result.status,{online:null,state:'pending'});
+  assert.deepEqual(result.peers,[['owner',null]]);
+  assert.equal(result.delivery,'pending');
+});
+
 test('legacy namespace-less and malformed records retain ownership except for identical replay',t=>{
   const base=mkdtempSync(join(tmpdir(),'sw-own-legacy-')),s=new Store(join(base,'seatwire'));
   t.after(()=>{s.close();rmSync(base,{recursive:true,force:true});});

@@ -1,7 +1,8 @@
 # 名前と通知先の所有権保護
 
 既存targetを変更する登録とmanaged開始は、process観測で観測不能となった場合に所有権の変更を拒否する。
-通知配送、online表示、launchの照合も同じprocess観測を使うが、観測不能は生存していないものとして扱う。
+通知配送とlaunchの照合も同じprocess観測を使うが、観測不能は生存していないものとして扱う。
+online表示は、観測者から見えないprocessをnullとし、witnessが不正なtargetだけをofflineとする。
 namespaceを記録していない旧記録に限り、これらの照合は観測者のnamespaceでwitnessを比べる従来の方法を続ける。
 PID namespaceとprocfsの対応を確認し、processの一致、終了、不一致、観測不能を区別する。
 procがENOENTでも、それだけで終了とせず、同じPID namespaceでsignal 0がESRCHを返すことを確認する。
@@ -64,7 +65,7 @@ Issue #6のsocket削除とheartbeat GCも含めない。
 ## 互換性の制限
 
 同一bootでnamespace未記録の旧targetや、不正なwitnessを持つtargetは、安全な所有権変更の根拠にならない。
-online表示は旧来の生存確認を維持するため、観測失敗がofflineとして見える場合があるが、それは所有権を解除できる根拠ではない。
+namespace未記録の旧targetのonline表示は旧来の生存確認を維持するため、観測失敗がofflineとして見える場合があるが、それは所有権を解除できる根拠ではない。
 完全一致の再提示、UUIDによるmailbox読取、offline mailbox自体の操作は維持するが、別targetへのresumeが保留になる場合がある。
 同一bootではHookを再実行してもnamespace未記録targetが自動的に更新されるわけではなく、同じprocessやUUIDというだけで制限を解除しない。
 過去bootの終了を正常なwitnessで確認できる場合は、namespace未記録でも正当なresumeで元のmailboxへ新しいtargetを登録できる。
