@@ -1,24 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { name, alive, socketWitness, pidNamespace } from './identity.mjs';
 import { readLaunch, observeServer, registrationDetail } from './spawn.mjs';
+import { UUID, absolutePath } from './context.mjs';
 
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-function absolute(value) {
-  if (typeof value !== 'string' || !isAbsolute(value) || /[\x00-\x1f]/.test(value)) throw Error('invalid absolute path');
-  return value;
-}
 // This path deliberately does not read /proc: the hook may run in a PID namespace.
 export function submitRegistration(store, team, who, kind, launchId, input, env = process.env) {
   name(team); name(who);
   if (!UUID.test(launchId || '') || !UUID.test(input.session_id || '')) throw Error('invalid launch/session UUID');
   if (input.hook_event_name && input.hook_event_name !== 'SessionStart') throw Error('expected SessionStart');
-  const payload = { session: input.session_id, project: absolute(input.cwd) };
+  const payload = { session: input.session_id, project: absolutePath(input.cwd) };
   if (kind === 'claude-code') {
-    payload.socket = absolute((env.CLAUDE_CODE_MESSAGING_SOCKET || '').replace(/^uds:/, ''));
+    payload.socket = absolutePath((env.CLAUDE_CODE_MESSAGING_SOCKET || '').replace(/^uds:/, ''));
     payload.token = env.CLAUDE_CODE_MESSAGING_TOKEN || '';
     if (!/^[A-Za-z0-9._-]*$/.test(payload.token)) throw Error('invalid messaging token');
-    payload.transcript = input.transcript_path ? absolute(input.transcript_path) : '';
+    payload.transcript = input.transcript_path ? absolutePath(input.transcript_path) : '';
   }
   const encoded = JSON.stringify(payload);
   if (Buffer.byteLength(encoded) > 65536) throw Error('registration too large');
@@ -69,7 +65,7 @@ export function reconcileRegistrations(store) {
       const payload = JSON.parse(request.payload);
       if (resolve(payload.project) !== resolve(launch.project)) throw Error('session project mismatch');
       const target = { ...payload, ...launch.agent, pidNamespace:pidNamespace(), launchId: launch.id };
-      if (launch.kind === 'codex') target.home = absolute(launch.home);
+      if (launch.kind === 'codex') target.home = absolutePath(launch.home);
       else target.socketWitness = socketWitness(target.socket);
       store.register(request.team,request.name,launch.kind,target,{record:row.record,payload:request.payload});
     } catch (error) {

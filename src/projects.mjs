@@ -3,9 +3,11 @@ import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { name } from './identity.mjs';
+import { isAbsolutePath } from './context.mjs';
 
-function absolute(path) {
-  if (typeof path!=='string' || !isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error('invalid project path');
+// Unlike absolutePath(), this resolves symlinks and requires the path to exist.
+function canonicalPath(path) {
+  if (!isAbsolutePath(path)) throw Error('invalid project path');
   return realpathSync(path);
 }
 function settingsFile(env) {
@@ -36,7 +38,7 @@ function readSettings(file) {
 function configuredProjects(file, entries) {
   const projects=new Map();
   for(const [path,team] of entries) {
-    if (typeof path!=='string' || !isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error(`invalid project path in ${file}; keys must be absolute worktree roots`);
+    if (!isAbsolutePath(path)) throw Error(`invalid project path in ${file}; keys must be absolute worktree roots`);
     let root;
     // A removed worktree is still configuration: refuse instead of routing its sessions to default.
     try { root=realpathSync(path); }
@@ -59,7 +61,7 @@ export function projectSettings(env = process.env) {
     const entries=readSettings(file);
     if(!entries) return {settings:file,state:'missing'};
     roots=entries.map(([root,team])=>{
-      if (typeof root!=='string' || !isAbsolute(root) || /[\x00-\x1f]/.test(root)) return {root,team,available:false,reason:'invalid-path'};
+      if (!isAbsolutePath(root)) return {root,team,available:false,reason:'invalid-path'};
       try { realpathSync(root); return {root,team,available:true}; }
       catch(e) { return {root,team,available:false,reason:e.code || 'error'}; }
     });
@@ -74,7 +76,7 @@ export function projectTeam(cwd, env = process.env) {
   if(!entries) return;
   const projects=configuredProjects(file,entries);
   if(!projects.size) return;
-  const directory=absolute(cwd);
+  const directory=canonicalPath(cwd);
   const within=(child,parent)=>child===parent || child.startsWith(parent.endsWith('/') ? parent : parent+'/');
   const enclosing=[...projects.keys()].filter(root=>within(directory,root));
   // Inherited GIT_DIR/GIT_WORK_TREE must not select a different worktree.
@@ -87,7 +89,7 @@ export function projectTeam(cwd, env = process.env) {
     if(result.status===128 && /^fatal: not a git repository \(/.test(result.stderr) && !enclosing.length) return;
     throw Error('cannot observe Git worktree root');
   }
-  const root=absolute(result.stdout.replace(/\r?\n$/,''));
+  const root=canonicalPath(result.stdout.replace(/\r?\n$/,''));
   if(enclosing.some(configured=>!within(root,configured))) throw Error('cannot observe configured Git worktree root');
   return projects.get(root);
 }
