@@ -23,6 +23,11 @@ const sqliteAccessError = e => e?.code === 'ERR_SQLITE_ERROR' && [3, 8, 14].incl
 // SQLITE_BUSY, including extended codes, reports a lock held by another connection; a later retry can succeed.
 // SQLITE_LOCKED reports a conflict within this connection, which no wait resolves, so it is not included.
 export const sqliteBusyError = e => e?.code === 'ERR_SQLITE_ERROR' && (e.errcode & 0xff) === 5;
+// A launch record is one JSON object with two writers. spawn owns every key except these,
+// which SessionStart registration writes, possibly while spawn is still publishing the launch.
+// Each writer changes only its own keys, so a registration key missing here fails loudly
+// instead of being dropped by the next spawn update.
+const REGISTRATION_LAUNCH_KEYS = ['mailboxSession', 'registrationRevoked'];
 export class Store {
   constructor(dir = statePath()) {
     process.umask(0o077);
@@ -98,6 +103,49 @@ export class Store {
     const row = this.db.prepare('SELECT target FROM agents WHERE team=? AND name=?').get(team,who);
     return row?.target ? JSON.parse(row.target) : null;
   }
+  // The stored JSON text of a launch record, for compare-and-set by later writers.
+  rawLaunchRecord(team, who) {
+    return this.db.prepare('SELECT record FROM launches WHERE team=? AND name=?').get(team,who)?.record ?? null;
+  }
+  launchRecord(team, who) {
+    const record = this.rawLaunchRecord(team, who);
+    return record === null ? null : JSON.parse(record);
+  }
+  launchRecords() {
+    return this.db.prepare('SELECT team,name,record FROM launches').all().map(({record, ...row}) => ({...row, record: JSON.parse(record)}));
+  }
+  // Reserve a managed launch before tmux starts, unless the name has a launch or a live owner.
+  reserveLaunch(team, who, kind, reservation) {
+    this.tx(() => {
+      if (this.launchRecord(team, who)) throw Error('managed launch already exists; despawn it first');
+      const existing = this.target(team, who);
+      if (existing && requireObservedOwnership(existing)) throw Error('agent name owned by live session');
+      this.db.prepare('INSERT INTO agents(team,name,kind,generation) VALUES(?,?,?,?) ON CONFLICT(team,name) DO NOTHING').run(team, who, kind, randomUUID());
+      this.db.prepare('INSERT INTO launches(team,name,record) VALUES(?,?,?)').run(team, who, JSON.stringify(reservation));
+    });
+  }
+  // spawn's writer: replace its own keys of the reserved launch and keep the registration keys.
+  updateLaunch(team, who, id, record) {
+    this.tx(() => {
+      const current = this.launchRecord(team, who);
+      if (!current || current.id !== id) throw Error('launch reservation changed');
+      const next = {...record};
+      for (const key of REGISTRATION_LAUNCH_KEYS) if (key in current) next[key] = current[key];
+      this.db.prepare('UPDATE launches SET record=? WHERE team=? AND name=?').run(JSON.stringify(next),team,who);
+    });
+  }
+  // Registration's writer, called inside the caller's transaction; it accepts only its own keys.
+  setLaunchRegistration(team, who, fields) {
+    const foreign = Object.keys(fields).filter(key => !REGISTRATION_LAUNCH_KEYS.includes(key));
+    if (foreign.length) throw Error(`launch keys not written by registration: ${foreign.join(', ')}`);
+    const current = this.launchRecord(team, who);
+    if (!current) throw Error('launch reservation changed');
+    this.db.prepare('UPDATE launches SET record=? WHERE team=? AND name=?').run(JSON.stringify({...current, ...fields}),team,who);
+  }
+  // Remove a launch only while its record is unchanged since the caller read it.
+  forgetLaunch(team, who, record) {
+    this.db.prepare('DELETE FROM launches WHERE team=? AND name=? AND record=?').run(team, who, JSON.stringify(record));
+  }
   // Mailboxes that have a notification target, optionally within one team, with the target parsed.
   targets(team) {
     return this.db.prepare('SELECT team,name,kind,target FROM agents WHERE target IS NOT NULL AND (? IS NULL OR team=?)').all(team || null,team || null)
@@ -134,10 +182,10 @@ export class Store {
     name(team); name(who);
     if (!['codex','claude-code'].includes(kind)) throw Error('unknown agent kind');
     if (expected) {
-      const launch = this.db.prepare('SELECT record FROM launches WHERE team=? AND name=?').get(team,who);
+      const record = this.rawLaunchRecord(team,who);
       const request = this.db.prepare('SELECT payload FROM pending_registrations WHERE launch_id=?').get(target.launchId);
-      if (launch && JSON.parse(launch.record).registrationRevoked) throw Error('launch registration revoked');
-      if (launch?.record !== expected.record || request?.payload !== expected.payload) throw Error('registration request changed');
+      if (record !== null && JSON.parse(record).registrationRevoked) throw Error('launch registration revoked');
+      if ((record ?? undefined) !== expected.record || request?.payload !== expected.payload) throw Error('registration request changed');
     }
     const old = this.db.prepare('SELECT * FROM agents WHERE team=? AND name=?').get(team,who);
     const previous = old?.target && JSON.parse(old.target);
@@ -249,9 +297,8 @@ export class Store {
   targetAlive(team, who, target) {
     if (!alive(target)) return false;
     if (!target.launchId) return true;
-    const row = this.db.prepare('SELECT record FROM launches WHERE team=? AND name=?').get(team,who);
-    if (!row) return false;
-    const launch = JSON.parse(row.record);
+    const launch = this.launchRecord(team,who);
+    if (!launch) return false;
     return !launch.registrationRevoked && launch.id === target.launchId && launch.phase === 'running' && alive(launch)
       && launch.agent?.witness === target.witness && launch.agent?.pid === target.pid;
   }

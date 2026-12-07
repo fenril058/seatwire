@@ -114,3 +114,11 @@ test('launch publication cannot overwrite revocation observed while tmux is star
  assert.equal(JSON.parse(s.db.prepare('SELECT record FROM launches').get().record).registrationRevoked,true);
  assert.throws(()=>submit(a),/revoked/);
 });
+
+test('registration writes only its own launch record keys',t=>{
+ const {s}=managedFixture(t);
+ const before=s.db.prepare('SELECT record FROM launches').get().record;
+ // A key that spawn owns would otherwise be replaced by the next launch publication.
+ assert.throws(()=>s.tx(()=>s.setLaunchRegistration('test','claude',{mailboxSession:'kept-out',phase:'running'})),/not written by registration: phase/);
+ assert.equal(s.db.prepare('SELECT record FROM launches').get().record,before);
+});
