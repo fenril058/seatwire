@@ -212,7 +212,7 @@ Their messages and receipts remain, status records which session took over, and 
 
 Managed launches bind their first observed UUID, including a pending registration before a target is published.
 A different UUID permanently revokes automatic registration for that launch in its existing JSON record.
-Revocation commits before the hook reports an error, clears the target, lease and pending request, and changes the generation.
+Revocation commits before the hook reports an error, clears the target, lease, retry state and pending request, and changes the generation, as supersession does.
 Old SessionStart events and claimed resume events cannot restore that launch, because their provenance cannot be distinguished.
 Recovery requires explicitly stopping the old launch and resuming the original UUID in a new managed launch through host process, launch and socket validation.
 Launch publication preserves registration metadata written concurrently by startup hooks.

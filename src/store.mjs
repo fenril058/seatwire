@@ -146,12 +146,18 @@ export class Store {
   forgetLaunch(team, who, record) {
     this.db.prepare('DELETE FROM launches WHERE team=? AND name=? AND record=?').run(team, who, JSON.stringify(record));
   }
+  // Stop notifying a mailbox's session. The retry state belongs to that target, so it goes too;
+  // the new generation fences completions of claims made before. Messages, receipts and the
+  // session binding stay, so a later registration resumes notification.
+  #clearTarget(team, who, error) {
+    this.db.prepare('UPDATE agents SET target=NULL,generation=?,lease=NULL,lease_until=0,retry_at=0,failures=0,error=? WHERE team=? AND name=?')
+      .run(randomUUID(),error,team,who);
+  }
   // Revoke automatic registration for a launch that observed another session UUID, inside the
-  // caller's transaction. Unlike supersede(), clearing this target keeps the retry counters.
+  // caller's transaction.
   revokeLaunchRegistration(team, who, launchId) {
     this.setLaunchRegistration(team, who, {registrationRevoked: true});
-    this.db.prepare('UPDATE agents SET target=NULL,generation=?,lease=NULL,lease_until=0,error=? WHERE team=? AND name=?')
-      .run(randomUUID(),'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch',team,who);
+    this.#clearTarget(team, who, 'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch');
     this.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(launchId);
   }
   // A SessionStart request awaiting host validation; repeating it replaces the payload and clears its error.
@@ -234,10 +240,7 @@ export class Store {
       AND json_extract(target,'$.socket')=? AND json_extract(target,'$.socketWitness')=?
       AND json_extract(target,'$.witness')=? AND json_extract(target,'$.session')<>?`)
       .all(team,who,target.socket,target.socketWitness,target.witness,target.session);
-    for (const row of stale) {
-      this.db.prepare('UPDATE agents SET target=NULL,generation=?,lease=NULL,lease_until=0,retry_at=0,failures=0,error=? WHERE team=? AND name=?')
-        .run(randomUUID(),`session replaced in its Claude process by ${who}@${team}; messages kept until it is resumed`,row.team,row.name);
-    }
+    for (const row of stale) this.#clearTarget(row.team, row.name, `session replaced in its Claude process by ${who}@${team}; messages kept until it is resumed`);
   }
   send(team, from, to, body) {
     name(team); name(from); name(to);

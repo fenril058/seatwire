@@ -444,7 +444,7 @@ Claude から spawn した Codex に、親 Claude の通知用ソケットとト
 また、同一bootの旧targetのnamespace欠落はHook再実行やmanaged停止では解消しないため、同名resumeは引き続き拒否される場合があります。
 online表示の互換性、操作できる条件と個別レビューが必要な条件は[所有権保護](docs/OWNERSHIP.md)を参照してください。
 管理下 launch で異なる session UUID を観測すると、初回 pending を含め、その launch の自動通知登録を失効させます。
-旧通知先と通知リース、pending request を同じ transaction で無効化し、未読と ack 履歴は保持します。
+旧通知先と通知リース、再試行の状態、pending request を同じ transaction で無効化し、未読と ack 履歴は保持します。
 失効は DB の launch レコードに保存し、同じ launch 内では元 UUID の古い SessionStart も `source: resume` の入力も復旧に使いません。
 これらの入力だけでは古いイベントの再送と正規 resume を区別できないためです。
 復旧には、明示的に旧 launch を終了してから、新しい managed launch で元 UUID を resume してください。

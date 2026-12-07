@@ -122,3 +122,14 @@ test('registration writes only its own launch record keys',t=>{
  assert.throws(()=>s.tx(()=>s.setLaunchRegistration('test','claude',{mailboxSession:'kept-out',phase:'running'})),/not written by registration: phase/);
  assert.equal(s.db.prepare('SELECT record FROM launches').get().record,before);
 });
+
+test('revocation clears the retry state with the target, as supersession does',async t=>{
+ const {submitRegistration}=await import('../src/registration.mjs');
+ const {s,id,a,b}=managedFixture(t);
+ const submit=session_id=>submitRegistration(s,'test','claude','claude-code',id,{session_id,cwd:process.cwd()},{CLAUDE_CODE_MESSAGING_SOCKET:'/tmp/fixture.sock'});
+ submit(a);
+ // Backoff left by failed notifications of the earlier target.
+ s.db.prepare("UPDATE agents SET failures=3,retry_at=? WHERE name='claude'").run(Date.now()+60000);
+ assert.throws(()=>submit(b),/revoked/);
+ assert.deepEqual({...s.db.prepare("SELECT target,failures,retry_at FROM agents WHERE name='claude'").get()},{target:null,failures:0,retry_at:0});
+});
