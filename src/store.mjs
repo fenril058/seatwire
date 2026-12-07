@@ -67,10 +67,42 @@ export class Store {
           name TEXT NOT NULL, payload TEXT NOT NULL, error TEXT, created INTEGER NOT NULL);
         PRAGMA user_version=2;
       `);
+      // Expand step without a version change: schema-2 binaries ignore this table.
+      // A binding survives target clearing, so a session keeps its mailbox identity.
+      this.db.exec(`CREATE TABLE IF NOT EXISTS session_bindings(session TEXT PRIMARY KEY, kind TEXT NOT NULL,
+        team TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL)`);
+      // Adopt sessions that binaries without this table registered. This binary never
+      // registers a bound UUID elsewhere, so a single target that disagrees with its
+      // binding was written later by an older binary, and that newer choice is kept.
+      // A UUID found in several targets is left alone for the existing ambiguity checks.
+      this.db.prepare(`INSERT INTO session_bindings(session,kind,team,name,created)
+        SELECT json_extract(target,'$.session'),kind,team,name,? FROM agents WHERE json_extract(target,'$.session') IN
+          (SELECT json_extract(target,'$.session') FROM agents WHERE json_extract(target,'$.session') IS NOT NULL GROUP BY 1 HAVING count(*)=1)
+        ON CONFLICT(session) DO UPDATE SET kind=excluded.kind,team=excluded.team,name=excluded.name
+          WHERE kind IS NOT excluded.kind OR team IS NOT excluded.team OR name IS NOT excluded.name`)
+        .run(Date.now());
     });
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL');
   }
   tx(fn) { this.db.exec('BEGIN IMMEDIATE'); try { const v = fn(); this.db.exec('COMMIT'); return v; } catch(e) { this.db.exec('ROLLBACK'); throw e; } }
+  // The mailbox a session UUID was registered to, even after its target was cleared.
+  // When another mailbox also holds the UUID (legacy duplicates), return null so the
+  // existing target checks report ambiguity and an explicit team can still select.
+  sessionIdentity(session) {
+    const bound = this.db.prepare('SELECT team,name,kind FROM session_bindings WHERE session=?').get(session);
+    if (!bound || this.db.prepare("SELECT 1 FROM agents WHERE NOT (team=? AND name=?) AND json_extract(target,'$.session')=?").get(bound.team,bound.name,session)) return null;
+    return {...bound};
+  }
+  // The notification target of one mailbox, or null when the mailbox or its target is missing.
+  target(team, who) {
+    const row = this.db.prepare('SELECT target FROM agents WHERE team=? AND name=?').get(team,who);
+    return row?.target ? JSON.parse(row.target) : null;
+  }
+  // Mailboxes that have a notification target, optionally within one team, with the target parsed.
+  targets(team) {
+    return this.db.prepare('SELECT team,name,kind,target FROM agents WHERE target IS NOT NULL AND (? IS NULL OR team=?)').all(team || null,team || null)
+      .map(row => ({...row, target: JSON.parse(row.target)}));
+  }
   register(team, who, kind, target = null, expected = null) {
     return this.tx(()=>this.#register(team,who,kind,target,expected));
   }
@@ -80,7 +112,8 @@ export class Store {
       if(project.error) throw project.error;
       const configured=project.team!==undefined;
       if(configured && !['startup','resume','clear','compact','fork'].includes(source)) throw Error('configured worktree requires a recognized SessionStart source');
-      const matches=this.db.prepare("SELECT team,name,kind FROM agents WHERE json_extract(target,'$.session')=?").all(target.session);
+      const bound=this.sessionIdentity(target.session);
+      const matches=bound ? [bound] : this.db.prepare("SELECT team,name,kind FROM agents WHERE json_extract(target,'$.session')=?").all(target.session);
       if(matches.length>1 || (matches.length===1 && matches[0].kind!==kind)) throw Error('ambiguous session identity across teams');
       if(matches.length) {
         const old=matches[0], requested=team || environmentTeam;
@@ -113,6 +146,11 @@ export class Store {
         && (!target || old.kind!==kind || previous.pid!==target.pid || previous.pidNamespace!==target.pidNamespace
           || previous.witness!==target.witness || previous.session!==target.session)) throw Error('agent name owned by live session');
     if (target && this.db.prepare('SELECT name FROM agents WHERE NOT (team=? AND name=?) AND json_extract(target,\'$.session\')=?').get(team,who,target.session)) throw Error('session already assigned to another team or name');
+    if (typeof target?.session === 'string') {
+      const bound = this.db.prepare('SELECT team,name,kind FROM session_bindings WHERE session=?').get(target.session);
+      if (bound && (bound.team!==team || bound.name!==who || bound.kind!==kind)) throw Error('session already assigned to another team or name');
+      this.db.prepare('INSERT OR IGNORE INTO session_bindings(session,kind,team,name,created) VALUES(?,?,?,?,?)').run(target.session,kind,team,who,Date.now());
+    }
     if (identical) {
       if (expected) this.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(target.launchId);
       return;

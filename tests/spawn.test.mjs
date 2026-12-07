@@ -89,6 +89,29 @@ test('host validates a managed hook without relying on hook process ancestry', a
  assert.throws(()=>submitRegistration(s,'test','codex','codex',r.launchId,input,{}),/stale/);
 });
 
+test('a managed resume cannot move a session bound to a revoked launch to another name', async t => {
+ const {submitRegistration,reconcileRegistrations,waitReady}=await import('../src/registration.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const dir=mkdtempSync(join(tmpdir(),'sw-bound-resume-'));
+ const old={...process.env};const s=new Store(join(dir,'seatwire'));
+ const fake=join(dir,'codex');writeFileSync(fake,`#!${process.execPath}\nsetInterval(()=>{},1000);\n`,{mode:0o700});
+ process.env.SEATWIRE_CODEX=fake;process.env.XDG_RUNTIME_DIR=dir;process.env.XDG_STATE_HOME=dir;
+ t.after(()=>{for(const who of ['first','second']) try{despawn(s,'test',who,true);}catch{}restoreEnvironment(old);s.close();rmSync(dir,{recursive:true,force:true});});
+ const session=randomUUID();const input={session_id:session,cwd:process.cwd()};
+ const first=launch(s,'test','first','codex',{cli:resolve('src/cli.mjs')});
+ submitRegistration(s,'test','first','codex',first.launchId,input,{});
+ await waitReady(s,'test','first',first.launchId,1000);
+ // Another UUID in the same launch revokes it and clears the target, as /clear inside it would.
+ assert.throws(()=>submitRegistration(s,'test','first','codex',first.launchId,{...input,session_id:randomUUID()},{}),/revoked/);
+ assert.equal(s.db.prepare('SELECT target FROM agents WHERE name=?').get('first').target,null);
+ despawn(s,'test','first',true);
+ const second=launch(s,'test','second','codex',{cli:resolve('src/cli.mjs'),resume:session});
+ submitRegistration(s,'test','second','codex',second.launchId,input,{});
+ reconcileRegistrations(s);
+ assert.equal(s.db.prepare('SELECT target FROM agents WHERE name=?').get('second').target,null);
+ assert.match(s.db.prepare('SELECT error FROM pending_registrations WHERE launch_id=?').get(second.launchId)?.error,/already assigned/);
+});
+
 test('readiness timeout preserves a launched process; abandoned reservation can be recovered',async t=>{
  const {waitReady}=await import('../src/registration.mjs');
  const dir=mkdtempSync(join(tmpdir(),'sw-recovery-'));const old={...process.env};const s=new Store(join(dir,'seatwire'));

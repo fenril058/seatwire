@@ -6,7 +6,13 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../src/store.mjs';
+import { currentIdentity } from '../src/context.mjs';
 import { currentProcess, exitedProcess } from './fixtures/process.mjs';
+// A release before session bindings existed left no association behind.
+const releaseWithoutBinding=(store,where='')=>{
+  store.db.prepare(`UPDATE agents SET target=NULL ${where}`).run();
+  store.db.prepare('DELETE FROM session_bindings').run();
+};
 
 const cli=resolve('src/cli.mjs');
 function fixture(t) {
@@ -55,7 +61,7 @@ test('resume retains the existing custom identity after project settings change'
 test('released resume is refused without creating a guessed mailbox',t=>{
   const f=fixture(t),session=randomUUID();f.map({[f.worktree]:'trial'});
   f.store.register('original','custom-role','codex',f.target(session));
-  f.store.db.prepare('UPDATE agents SET target=NULL').run();
+  releaseWithoutBinding(f.store);
   const before=f.rows();const r=f.hook(session,{source:'resume'});
   assert.deepEqual(f.rows(),before);
   assert.equal(r.status,1);assert.match(r.stderr,/resume|identity/);
@@ -144,7 +150,7 @@ test('resume and compact require an existing UUID in configured worktrees',t=>{
   const f=fixture(t);f.map({[f.worktree]:'trial'});
   for(const source of ['resume','compact']) {
     const session=randomUUID();f.store.register('original',`custom-${source}`,'codex',f.target(session));
-    f.store.db.prepare('UPDATE agents SET target=NULL WHERE name=?').run(`custom-${source}`);
+    releaseWithoutBinding(f.store,`WHERE name='custom-${source}'`);
     const before=f.rows(),r=f.hook(session,{source,args:['--team','original','--name',`custom-${source}`]});
     assert.deepEqual(f.rows(),before);assert.equal(r.status,1);assert.match(r.stderr,/restore/);
   }
@@ -160,7 +166,7 @@ test('compact preserves identity even when the worktree now selects another team
 test('legacy unconfigured path cannot recover a cleared custom UUID association',t=>{
   const f=fixture(t),session=randomUUID();f.map({[f.worktree]:'trial'});
   f.store.register('original','custom','codex',f.target(session));
-  f.store.db.prepare('UPDATE agents SET target=NULL').run();
+  releaseWithoutBinding(f.store);
   const old=f.rows()[0],r=f.hook(session,{cwd:f.repo,input:{source:undefined}});
   assert.equal(r.status,0,r.stderr);
   assert.deepEqual(f.rows().find(x=>x.name==='custom'),old);
@@ -256,4 +262,52 @@ test('doctor reports project-team settings and root availability without Git or 
   writeFileSync(file,'{',{mode:0o600});
   const invalid=doctor();assert.equal(invalid.state,'invalid');assert.ok(invalid.error.includes(file),invalid.error);
   assert.deepEqual(f.rows(),before);
+});
+
+test('a bound session returns to its custom mailbox after its target was cleared',t=>{
+  const f=fixture(t);f.map({[f.worktree]:'trial'});
+  for(const [cwd,source] of [[f.repo,undefined],[f.worktree,'resume'],[f.worktree,'compact']]) {
+    const session=randomUUID(),role=`custom-${source ?? 'legacy'}`;
+    f.store.register('original',role,'codex',f.target(session));
+    // Clearing a target, as supersede and managed revocation do, keeps the binding.
+    f.store.db.prepare('UPDATE agents SET target=NULL WHERE name=?').run(role);
+    assert.deepEqual(currentIdentity(f.store,{env:{CODEX_THREAD_ID:session}}),{team:'original',name:role});
+    const r=f.hook(session,{cwd,input:{source}});assert.equal(r.status,0,r.stderr);
+    assert.equal(JSON.parse(f.rows().find(x=>x.name===role).target).session,session);
+    assert.ok(!f.rows().some(x=>x.name===`codex-${session}`));
+  }
+});
+
+test('a bound session cannot move to another mailbox after its target was cleared',t=>{
+  const f=fixture(t),session=randomUUID();
+  f.store.register('original','reviewer','codex',f.target(session));
+  f.store.db.prepare('UPDATE agents SET target=NULL').run();
+  const before=f.rows();
+  assert.throws(()=>f.store.register('other','reviewer','codex',f.target(session)),/already assigned/);
+  assert.throws(()=>f.store.register('original','renamed','codex',f.target(session)),/already assigned/);
+  assert.deepEqual(f.rows(),before);
+});
+
+test('opening the store adopts sessions registered without bindings and leaves duplicates ambiguous',t=>{
+  const f=fixture(t),[single,duplicated,moved]=[randomUUID(),randomUUID(),randomUUID()];
+  f.store.register('original','single','codex',f.target(single));
+  f.store.register('original','first','codex',f.target(duplicated));
+  f.store.register('original','old-home','codex',f.target(moved));
+  f.store.db.prepare('DELETE FROM session_bindings').run();
+  // An older binary can leave a duplicated UUID, or register a released UUID elsewhere.
+  f.store.db.prepare("INSERT INTO agents SELECT 'other',name,kind,target,generation,notified,lease,lease_until,retry_at,failures,error FROM agents WHERE name='first'").run();
+  f.store.db.prepare("INSERT INTO agents(team,name,kind,target,generation) SELECT 'other','new-home',kind,target,generation FROM agents WHERE name='old-home'").run();
+  f.store.db.prepare("UPDATE agents SET target=NULL WHERE name='old-home'").run();
+  f.store.db.prepare("INSERT INTO session_bindings VALUES(?,'codex','original','old-home',0)").run(moved);
+  const bindings=()=>{
+    const reopened=new Store(join(f.state,'seatwire'));
+    try { return reopened.db.prepare('SELECT session,team,name FROM session_bindings ORDER BY session').all(); } finally { reopened.close(); }
+  };
+  const adopted=bindings(),of=session=>adopted.filter(b=>b.session===session).map(b=>[b.team,b.name]);
+  assert.deepEqual(of(single),[['original','single']]);
+  assert.deepEqual(of(duplicated),[]);
+  assert.deepEqual(of(moved),[['other','new-home']]);
+  assert.deepEqual(bindings(),adopted);
+  assert.throws(()=>currentIdentity(f.store,{env:{CODEX_THREAD_ID:duplicated}}),/ambiguous/);
+  assert.equal(currentIdentity(f.store,{env:{CODEX_THREAD_ID:duplicated},team:'other'}).team,'other');
 });
