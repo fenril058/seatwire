@@ -470,3 +470,23 @@ This proves the tested namespace boundary, not every agent sandbox configuration
 No production database, worker, Home Manager generation, hook trust or real agent session was operated on.
 The temporary compatibility state and test daemons were cleaned up.
 No heartbeat record garbage collection or Issue 6 socket deletion was introduced.
+
+## Session bindings revision (2026-12-07)
+
+The four new regressions were run against the c4ec064 sources in a temporary checkout.
+After a custom-named target was cleared, resolving its environment UUID reported that the session was not registered, a registration of the released UUID under another team or name succeeded, and a managed resume under another name after revocation published a target for that name.
+The adoption test failed because the table did not exist.
+All four passed after the change.
+
+Three existing tests check that an association cleared before the table existed is still not restored.
+They now also delete the bindings, because the new table otherwise keeps the association that those tests emulate as lost.
+
+A copy of an in-use database was taken through a read-only connection with the SQLite backup API.
+It held 90 targets, 13 mailboxes without a target and no UUID held by more than one target.
+Opening the copy with the new CLI adopted 90 bindings, none of which disagreed with a target.
+The packaged c4ec064 CLI, the rollback target, then ran status, register, send, inbox and ack on that copy, and the new CLI opened it again.
+integrity_check reported ok and user_version stayed 2.
+
+The production database was only read to make the copy; no worker, Home Manager generation, hook trust or real agent session was operated on.
+A rollback during which an older binary registers a released UUID under another name was exercised only with synthetic rows.
+Real agents have not run this revision.

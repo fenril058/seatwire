@@ -10,7 +10,8 @@ DB schema 2、メッセージ、ack、notification.state、lease、generationの
 設定のないworktreeは、source省略を含む既存Hook入力との互換性を維持する。
 ただし、DB全体に残る同じsession UUIDの重複や、明示指定と既存登録の矛盾は両経路で拒否する。
 
-解除でtargetがNULLになったcustom名の行には、元のsession UUIDが残らない。
+targetを解除しても、session UUIDとmailboxの対応は `session_bindings` に残り、そのUUIDのresumeは元のteam/nameへ戻る。
+ただし、`session_bindings` の導入前に解除してtargetがNULLになったcustom名の行には、元のsession UUIDが残らない。
 sourceのない入力では、そのUUIDのresumeと新規UUIDを区別できない場合がある。
 従来経路はこの情報欠落を解消せず、default等へ登録する可能性が残る。
 全worktreeでこの推測を防げるという保証はしない。
@@ -61,6 +62,7 @@ UUIDの照合と登録は同じBEGIN IMMEDIATE内で行う。
 
 1. 設定済みworktreeでは、sourceがstartup / resume / clear / compact / forkのいずれかでなければ停止する。
 2. teamを限定せず、DB全体から正規のsession UUIDを照合する。
+   `session_bindings` の対応を先に引き、なければtargetを照合する。
    複数候補やagent kindの不一致は拒否する。
 3. 一意の既存登録があれば、そのteam/nameを維持する。
    明示team/nameがそれと矛盾すれば拒否し、project設定の変更は適用しない。
@@ -70,6 +72,7 @@ UUIDの照合と登録は同じBEGIN IMMEDIATE内で行う。
 5. 新規登録では `--team`、Hook環境SEATWIRE_TEAM、project設定、defaultの順にteamを選ぶ。
    `--team`がなく環境とproject設定が違う場合は拒否する。
 6. store.registerも同じUUIDを別team/nameへ重複登録できないようにする。
+   targetを解除した後も、`session_bindings` の対応と異なるteam/nameへは登録しない。
    既存の重複データは自動修復せず、read/historyのために保持する。
 
 ここでの `--team` は実際のseatwireコマンドの引数であり、Codexの新しい起動引数ではない。
@@ -98,8 +101,11 @@ sourceだけでteamを上書きせず、既存UUIDを必ず先に照合する。
 
 ## 制約と本番適用
 
-DB schemaを変えないため、旧版writerや直接SQLに対する新しい一意制約をDB側に追加するものではない。
+この機能自体はDB schemaを変えず、旧版writerや直接SQLに対する新しい一意制約をDB側に追加するものではない。
 新しいregister経路同士は同一writer lockで照合するが、旧版が後から重複を作ることまで保証しない。
+後に足した `session_bindings` はsession UUIDを主キーとし、新しい版の登録では1つのUUIDが1つのmailboxにだけ対応する。
+この表を読まない旧版は、targetを解除したUUIDを別のmailboxへ登録できる。
+新しい版はDBを開くときに、そのUUIDの対応をtargetを一意に持つmailboxへ更新する。
 対処のために既存sessionや共有serverを自動終了しない。
 通常checkoutのteamを変更する設定を自動生成しない。
 実協業検証用の設定は専用worktreeにだけ置き、送信前にteam・session UUID・state・Hook参照先・実際の登録を照合する。

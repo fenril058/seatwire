@@ -34,24 +34,33 @@ export function currentIdentity(store, {team, who, env = process.env, required =
   if (inherited) {
     const identity = {team: team || 'default', name: inherited};
     if (!sessions.length) return identity; // Preserve explicit offline environment roles.
-    const row = store.db.prepare('SELECT target FROM agents WHERE team=? AND name=?').get(identity.team,inherited);
-    if (!row?.target) throw Error('session is not registered for SEATWIRE_NAME; wait for host registration or select --team and --name explicitly');
-    if (JSON.parse(row.target).session !== sessions[0]) throw Error('session UUID does not match inherited SEATWIRE_NAME; select --team and --name explicitly');
+    const target = store.target(identity.team, inherited);
+    if (!target) {
+      // The target may be cleared while the session is still bound to this mailbox.
+      const bound = store.sessionIdentity(sessions[0]);
+      if (bound?.team === identity.team && bound.name === inherited) return identity;
+      throw Error('session is not registered for SEATWIRE_NAME; wait for host registration or select --team and --name explicitly');
+    }
+    if (target.session !== sessions[0]) throw Error('session UUID does not match inherited SEATWIRE_NAME; select --team and --name explicitly');
     return identity;
   }
-  let candidates = store.db.prepare('SELECT team,name,kind,target FROM agents WHERE target IS NOT NULL').all()
-    .filter(row => !team || row.team === team);
-  if (sessions.length) candidates = candidates.filter(row => sessions.includes(JSON.parse(row.target).session));
+  // A binding identifies the mailbox even after its notification target was cleared.
+  if (sessions.length) {
+    const bound = store.sessionIdentity(sessions[0]);
+    if (bound && (!team || bound.team === team)) return {team: bound.team, name: bound.name};
+  }
+  let candidates = store.targets(team);
+  if (sessions.length) candidates = candidates.filter(row => sessions.includes(row.target.session));
   else {
     const witnesses = new Map();
     for (const kind of ['codex', 'claude-code']) {
       try { witnesses.set(kind, witness(ancestor(kind))); } catch { /* No recognizable ancestor. */ }
     }
-    candidates = candidates.filter(row => witnesses.get(row.kind) === JSON.parse(row.target).witness);
+    candidates = candidates.filter(row => witnesses.get(row.kind) === row.target.witness);
   }
   // Mailbox access uses the authoritative UUID even when host PIDs are hidden.
   // Delivery liveness remains the host notification worker's responsibility.
-  if (!sessions.length) candidates = candidates.filter(row => store.targetAlive(row.team, row.name, JSON.parse(row.target)));
+  if (!sessions.length) candidates = candidates.filter(row => store.targetAlive(row.team, row.name, row.target));
   if (!candidates.length && !required) return null;
   if (candidates.length !== 1) throw Error(candidates.length
     ? 'ambiguous session identity; select --team and --name'

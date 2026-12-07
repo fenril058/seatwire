@@ -30,6 +30,9 @@ Persistent state resides in `$XDG_STATE_HOME/seatwire`, defaulting to `~/.local/
 SQLite uses WAL, busy timeout and immediate transactions.
 Schema version 2 is created transactionally; version 1 is migrated additively, and unknown versions fail before journal changes.
 Rollbacks never downgrade data automatically.
+Additions that schema-2 binaries can ignore, such as new tables and nullable columns, keep user_version at 2, so rolling back to such a binary needs no restore.
+A new messages column would appear in the inbox output of those binaries, because they select every column.
+A change they cannot accept, such as a NOT NULL column or a changed column meaning, raises user_version, and its rollback restores a backup.
 Directories are private, and database/token files are private to the current Unix user.
 The threat model trusts other processes running as the same Unix user.
 
@@ -124,8 +127,8 @@ The Nix package supplies these executables; no helper server framework is introd
 `context.mjs` resolves authoritative session metadata and delegates process identity to `identity.mjs`.
 SessionStart without an assigned role registers KIND-UUID, choosing the default team unless explicit or configured worktree routing applies.
 Existing session UUIDs are resolved across teams before registration under the same database writer transaction.
-Their existing team and name are preserved; explicit conflicts and legacy duplicate bindings fail.
-New registrations cannot assign one UUID to different teams or names.
+Their existing team and name are preserved; explicit conflicts and legacy duplicate targets fail.
+New registrations cannot assign one UUID to different teams or names, even after its target was cleared.
 Commands resolve the durable mailbox using an authoritative environment UUID, falling back to a verified live ancestor only when no UUID was supplied.
 An exact UUID does not require the host process to be visible from the caller namespace.
 Ambiguous and unknown UUIDs fail instead of selecting the latest session.
@@ -133,7 +136,7 @@ Peers expose project, kind, name and liveness, never transport credentials.
 Project matching uses canonical directories, without Git or shell dependencies.
 Optional project-team routing is separate: it uses Git to identify the worktree root from Hook input cwd, without changing target.project or peers filtering.
 Only configured worktrees require recognized SessionStart sources and reject unresolvable resume or compact events.
-Unconfigured worktrees retain legacy source-free registration, including its inability to recover UUID associations removed by target clearing.
+Unconfigured worktrees retain legacy source-free registration; a UUID whose target was cleared before session bindings existed still cannot be recovered there.
 A configured root that no longer resolves is invalid configuration: ordinary registration is refused in every directory, and the error names the settings file and the entry.
 doctor reports the settings state and whether each configured root resolves, without running Git.
 See [Project team selection](docs/PROJECT_TEAMS.md) for the compatibility boundary.
@@ -259,3 +262,25 @@ Removing the option removes only its managed file; it never grants trust or dele
 The agmsg revision checked during this revision was `318b082b86508dbbc422fe709b46cac2fc99e25c`.
 The two vendored I/O modules are unchanged since `7082fc03f3a6e3f8d5375bb07bec6b39a674a79b`, so the vendored copies were not updated.
 agmsg's per-turn Stop/PostToolUse inbox hooks provide a delivery path that does not depend on its daemon; seatwire does not adopt them in this revision.
+
+## Revision: session bindings
+
+A session UUID identifies a conversation and a mailbox identifies a role, so their association is stored apart from the notification target.
+The session_bindings table maps each session UUID to one kind, team and name, and one mailbox can hold several UUIDs, for example after a role is taken over or a managed launch is started again without resume.
+A registration that writes a target creates the binding in the same transaction; a pending managed request does not.
+Clearing a target by Claude supersession or managed revocation leaves the binding, and bindings are never deleted.
+Registration refuses a UUID bound to another mailbox, so a released UUID cannot move to another name; no command moves one.
+
+Ordinary registration, and command identity without an inherited SEATWIRE_NAME, read the binding before the targets.
+A resume after supersession therefore returns to its custom name, and the environment UUID selects its mailbox even when that mailbox has no target.
+An inherited SEATWIRE_NAME is accepted through the binding only while that mailbox has no target; otherwise the target must hold the same session.
+Resuming a conversation whose role another conversation took over returns to that mailbox.
+A successor that is live, or whose exit cannot be confirmed, keeps the name and the resume is refused; an exited successor is replaced.
+
+The table is an expand step under the schema policy above, so older schema-2 binaries ignore it.
+Opening the store adopts bindings from the targets that such binaries wrote, and repeating the adoption changes nothing.
+A UUID held by exactly one target is bound to that mailbox.
+If its binding names another mailbox, the target wins: this binary never registers a bound UUID elsewhere, so only an older binary can have written that target, after the binding.
+A UUID found in several targets stays unbound, keeping the ambiguity error and the explicit team selection.
+Targets cleared before this revision kept no UUID, so those associations remain unrecoverable.
+Binding only, without a target, for sessions whose notification target cannot be created is not introduced.
