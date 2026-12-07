@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { name, alive, witness, socketWitness, pidNamespace } from './identity.mjs';
 import { observeOwnership, requireObservedOwnership } from './ownership.mjs';
+import { UUID } from './context.mjs';
 
 export function tmux(socket, args) {
   const r = spawnSync('tmux', ['-S', socket, ...args], { encoding: 'utf8', timeout: 10000 });
@@ -44,7 +45,8 @@ export function observeServer(record) {
 export function launch(store, team, who, kind, { prompt = '', resume = '', cli }) {
   name(team); name(who);
   if (!['codex', 'claude-code'].includes(kind)) throw Error('unknown agent kind');
-  if (resume && !/^[a-f0-9-]{36}$/i.test(resume)) throw Error('resume requires exact session UUID');
+  // The same pattern as SessionStart, so a value no session could report never reserves a launch.
+  if (resume && !UUID.test(resume)) throw Error('resume requires exact session UUID');
   const base = process.env.XDG_RUNTIME_DIR || dirname(store.path);
   if (!isAbsolute(base)) throw Error('runtime directory must be absolute');
   const dir = join(base, 'seatwire-tmux');
