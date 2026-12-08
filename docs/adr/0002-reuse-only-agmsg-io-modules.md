@@ -14,6 +14,6 @@ Teams and named agents replace agmsg's actas role files.
 
 Adopting agmsg's channels would have brought its installer and per-installation state with them.
 Because the copies are unchanged, an upstream update can be checked file by file.
-At agmsg `318b082b86508dbbc422fe709b46cac2fc99e25c` the two modules were unchanged, so the copies were not updated.
+When agmsg was checked again at `318b082b86508dbbc422fe709b46cac2fc99e25c` (commit 1a1eab1, 2026-11-02), the two modules were unchanged, so the copies were not updated.
 
 Updating the adapters means recording the new commit in THIRD_PARTY.md, inspecting protocol and validation changes, and rerunning the socket, queue and live-agent tests.

@@ -11,11 +11,11 @@ The session_bindings table maps each session UUID to one kind, team and name, an
 A registration that writes a target creates the binding in the same transaction.
 Clearing a target leaves the binding, and bindings are never deleted.
 Registration refuses a UUID bound to another mailbox, and no command moves a binding.
-Ordinary registration and command identity read the binding before the targets.
+Ordinary registration, and command identity without an inherited SEATWIRE_NAME, read the binding before the targets.
 
 Opening the store adopts bindings from targets that older binaries wrote.
 When a target and a binding disagree, the target wins: this binary never registers a bound UUID elsewhere, so only an older binary can have written that target, after the binding.
 Letting the binding win would refuse such registrations and need a separate recovery command.
-A UUID found in several targets stays unbound, keeping the ambiguity error and explicit team selection.
+Adoption binds no UUID found in several targets, and a binding is ignored while another mailbox's target also holds its UUID, so the ambiguity error and explicit team selection remain.
 
 Targets cleared before this table existed kept no UUID, so those associations cannot be recovered.
