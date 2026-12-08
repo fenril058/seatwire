@@ -11,4 +11,4 @@ The upstream copyright is Copyright (c) 2026 fujibee.
 The complete upstream MIT license is preserved in [vendor/agmsg/LICENSE](vendor/agmsg/LICENSE) and installed alongside the modules.
 
 When updating the adapters, record the new commit, inspect protocol and validation changes, and rerun socket, queue and live-agent tests.
-Do not replace the state machine with agmsg's installer-dependent channels without revisiting ARCHITECTURE.md.
+Do not replace the state machine with agmsg's installer-dependent channels without a new ADR that supersedes [ADR 0002](docs/adr/0002-reuse-only-agmsg-io-modules.md).
