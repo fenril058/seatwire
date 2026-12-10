@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { Store } from '../src/store.mjs';
-import { observeOwnership } from '../src/ownership.mjs';
+import { observeProcess } from '../src/identity.mjs';
 import { launch, despawn } from '../src/spawn.mjs';
 import { currentProcess } from './fixtures/process.mjs';
 
@@ -38,17 +38,17 @@ test('different boot proves exit before namespace or process observation, includ
   const past=previousBoot();
   for(const pidNamespace of [past.pidNamespace,'pid:[different]',undefined]) {
     let probes=0;const forbidden=()=>{probes++;throw Error('no PID observation needed');};
-    assert.deepEqual(observeOwnership({...past,pidNamespace},{readlink:forbidden,lstat:forbidden,signal:forbidden}),{state:'absent',reason:'boot-changed'});
+    assert.deepEqual(observeProcess({...past,pidNamespace},{readlink:forbidden,lstat:forbidden,signal:forbidden}),{state:'absent',reason:'boot-changed'});
     assert.equal(probes,0);
   }
 });
 test('same boot, unavailable boot and malformed witnesses never bypass ownership protection',()=>{
   const current=currentProcess(),past=previousBoot(current);
-  for(const pidNamespace of ['pid:[different]',undefined])assert.equal(observeOwnership({...current,pidNamespace}).state,'unknown');
+  for(const pidNamespace of ['pid:[different]',undefined])assert.equal(observeProcess({...current,pidNamespace}).state,'unknown');
   for(const readFile of [()=>{throw Object.assign(Error('denied'),{code:'EACCES'});},()=> 'not-a-boot-id'])
-    for(const pidNamespace of [current.pidNamespace,'pid:[different]',undefined])assert.equal(observeOwnership({...past,pidNamespace},{readFile}).state,'unknown');
+    for(const pidNamespace of [current.pidNamespace,'pid:[different]',undefined])assert.equal(observeProcess({...past,pidNamespace},{readFile}).state,'unknown');
   for(const record of [{...past,witness:'expired'},{...past,witness:past.witness.toUpperCase().replace(/^[^:]+/,'NOT-A-BOOT-ID')},{...past,pid:past.pid+1}])
-    assert.equal(observeOwnership(record).state,'unknown');
+    assert.equal(observeProcess(record).state,'unknown');
 });
 for(const legacy of [false,true])test(`previous boot: same UUID resume preserves identity and history (${legacy?'legacy':'different namespace'})`,t=>{
   const {dir,s}=fixture(t),session=randomUUID(),past={...previousBoot(),session,project:dir};

@@ -490,3 +490,19 @@ integrity_check reported ok and user_version stayed 2.
 The production database was only read to make the copy; no worker, Home Manager generation, hook trust or real agent session was operated on.
 A rollback during which an older binary registers a released UUID under another name was exercised only with synthetic rows.
 Real agents have not run this revision.
+
+## Process observation revision (2026-12-08)
+
+The new regressions were run against the 647c40d sources before the change.
+A recorded PID compared as alive when the record named another PID namespace, and so did a process in state X.
+A worker whose previous-boot record named another namespace was reported as null with pid-namespace-unavailable, and a worker whose procfs entry was hidden while signal 0 still reached it was reported as stopped.
+Those four failed and passed after the change.
+The fifth, which keeps the comparison for records without a PID namespace, passed both before and after.
+
+A Node observer started with unshare in a child PID namespace observed a live process recorded in the host namespace.
+alive returned false, the process observation was unknown with pid-namespace-unavailable, and the worker observation was null with the same reason.
+
+A read-only query of the production database found 91 targets, all recording a PID namespace.
+The 24 targets of the current boot all recorded the namespace of the running notification worker, and every target recording another namespace belonged to a previous boot.
+No worker, Home Manager generation, hook trust or real agent session was operated on.
+Real agents have not run this revision.

@@ -1,7 +1,8 @@
 # 名前と通知先の所有権保護
 
-既存targetを変更する登録とmanaged開始は、所有権専用のprocess観測を使う。
-通知配送やonline表示で使う既存aliveのbooleanは変更しない。
+既存targetを変更する登録とmanaged開始は、process観測で観測不能となった場合に所有権の変更を拒否する。
+通知配送、online表示、launchの照合も同じprocess観測を使うが、観測不能は生存していないものとして扱う。
+namespaceを記録していない旧記録に限り、これらの照合は観測者のnamespaceでwitnessを比べる従来の方法を続ける。
 PID namespaceとprocfsの対応を確認し、processの一致、終了、不一致、観測不能を区別する。
 procがENOENTでも、それだけで終了とせず、同じPID namespaceでsignal 0がESRCHを返すことを確認する。
 signal 0は実際のsignalを送らず、processの存在を照会する。
@@ -57,7 +58,7 @@ namespace付きfailed記録でPIDとsocketがない場合も、starterの終了�
 
 新しい自動名を使うclear/fork、Claudeのprocess/socket交代、managed UUID変更によるrevocationは従来の別処理である。
 これらの明示的な会話交代を、観測失敗を理由とする自動解除へ一般化しない。
-spawn.exitedの停止後待機、通知配送、online表示など他のalive利用は、この変更では改修していない。
+spawn.exitedの停止後待機、通知配送、online表示など他のalive利用は、この変更では改修していない（その後、同じprocess観測を使うように改めた）。
 Issue #6のsocket削除とheartbeat GCも含めない。
 
 ## 互換性の制限

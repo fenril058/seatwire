@@ -175,7 +175,10 @@ Ownership checks compare a valid witness's boot ID first: a different boot prove
 This assumes state on a single Linux host and its genuine kernel boot ID; database sharing across kernels or virtualized boot IDs is unsupported and is not prevented merely by WAL mode.
 Within the same boot, the ownership observer still rejects unobservable or namespace-less targets, while exact target replays and mailbox reads remain available.
 Despawn can forget a previous-boot launch without touching a process or socket only when its server (or starter) and every recorded process have valid previous-boot witnesses; mixed or malformed evidence is retained.
-See [ownership protection](docs/OWNERSHIP.md) for the compatibility boundary; delivery and online semantics are unchanged.
+See [ownership protection](docs/OWNERSHIP.md) for the compatibility boundary.
+Delivery, online display and launch checks use the same process observation but count only a verified process as alive.
+They therefore never compare a PID recorded in another namespace, and a process awaiting reaping is not alive.
+Only a record without a PID namespace keeps comparing its witness in the observer's namespace, so delivery to such a target does not stop before the session registers again.
 
 An identical SessionStart target preserves notification progress and outstanding leases.
 A changed target on resume starts a new generation, preserving messages while fencing old completion writes.
@@ -236,6 +239,7 @@ Loop updates are throttled to five seconds, and thirty seconds without an update
 PID observations require matching PID namespaces and a procfs view matching the observer's numeric PID.
 The observer's NSpid must contain only its own PID, excluding ancestor procfs views without requiring access to PID 1.
 Observation errors remain unknown; process start witnesses, boot identity and zombies distinguish replaced or exited processes.
+A previous-boot witness reports an exited worker whatever namespace it records, and a missing procfs entry reports exit only when signal 0 also finds no such process.
 A stopped record can also mean the worker loop ended while the process has not exited yet.
 Single-run records retain their last activity but are excluded from continuous worker availability.
 Multiple records are evaluated separately before aggregation; an older worker may emit no record at all.

@@ -1,7 +1,7 @@
-import { constants, mkdirSync, lstatSync, readFileSync, readlinkSync, openSync, closeSync, fstatSync, readSync, writeFileSync, renameSync, opendirSync } from 'node:fs';
+import { constants, mkdirSync, lstatSync, openSync, closeSync, fstatSync, readSync, writeFileSync, renameSync, opendirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { witness, pidNamespace } from './identity.mjs';
+import { witness, pidNamespace, observeProcess } from './identity.mjs';
 
 export const HEARTBEAT_INTERVAL_MS = 5000;
 export const HEARTBEAT_STALE_MS = 30000;
@@ -46,31 +46,13 @@ export function startWorker(state, { once=false, now=Date.now, warn=message=>con
   return { update:()=>update(), stop:()=>{update(true,true);disabled=true;} };
 }
 
-// Unlike alive(), preserve observation failures. Only compare numeric PIDs when
-// this procfs exposes the caller's PID namespace and the record uses it too.
-export function observeWorker(record, { readFile=readFileSync } = {}) {
-  const namespace=pidNamespace();
-  if (!namespace || record.pidNamespace !== namespace) return {online:null,reason:'pid-namespace-unavailable'};
-  let boot;
-  try {
-    // NSpid starts in the procfs mount's namespace. More than one value means
-    // this view uses an ancestor's PIDs, even if numeric PIDs happen to coincide.
-    const pids=readFile('/proc/self/status','utf8').match(/^NSpid:\s*(.+)$/m)?.[1].trim().split(/\s+/);
-    if (readlinkSync('/proc/self') !== String(process.pid) || pids?.length !== 1 || pids[0] !== String(process.pid)) return {online:null,reason:'proc-namespace-unavailable'};
-    boot=readFile('/proc/sys/kernel/random/boot_id','utf8').trim();
-    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(boot)) return {online:null,reason:'process-unobservable'};
-  } catch { return {online:null,reason:'process-unobservable'}; }
-  if (record.witness.split(':')[0] !== boot) return {online:false,reason:'boot-changed'};
-  try {
-    if (lstatSync(`/proc/${record.pid}`).uid !== process.getuid()) return {online:null,reason:'process-unobservable'};
-    const fields=readFile(`/proc/${record.pid}/stat`,'utf8').split(') ').at(-1).split(' ');
-    if (fields[0] === 'Z' || fields[0] === 'X') return {online:false,reason:'process-exited'};
-    if (!/^\d+$/.test(fields[19] || '')) return {online:null,reason:'process-unobservable'};
-    const online=`${boot}:${record.pid}:${fields[19]}` === record.witness;
-    return {online,reason:online?'process-verified':'process-replaced'};
-  } catch (e) {
-    return e.code === 'ENOENT' ? {online:false,reason:'process-exited'} : {online:null,reason:'process-unobservable'};
-  }
+// Unlike alive(), report an unknown observation as null rather than as a stopped worker.
+// The reasons keep the values status has reported.
+export function observeWorker(record, probes) {
+  const {state,reason}=observeProcess(record,probes);
+  if (state==='present') return {online:true,reason};
+  if (state==='absent') return {online:false,reason:reason==='witness-mismatch'?'process-replaced':reason};
+  return {online:null,reason:['pid-namespace-unavailable','proc-namespace-unavailable'].includes(reason)?reason:'process-unobservable'};
 }
 
 function readRecord(path, id, now, probe) {

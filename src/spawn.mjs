@@ -3,8 +3,8 @@ import { mkdirSync, lstatSync, existsSync, readFileSync, readlinkSync } from 'no
 import { join, isAbsolute, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { name, alive, witness, socketWitness, pidNamespace } from './identity.mjs';
-import { observeOwnership, requireObservedOwnership } from './ownership.mjs';
+import { name, alive, witness, socketWitness, pidNamespace, observeProcess } from './identity.mjs';
+import { requireObservedOwnership } from './ownership.mjs';
 import { UUID } from './context.mjs';
 
 export function tmux(socket, args) {
@@ -83,7 +83,7 @@ function launchFromPreviousBoot(record) {
   for(const key of ['starter','agent'])if(Object.hasOwn(record,key))processes.push(record[key]);
   // Require a server or its starter, and positive boot-change evidence for every
   // recorded process. Missing, malformed or current-boot evidence cannot qualify.
-  const changed=processes.map(p=>observeOwnership(p).reason==='boot-changed');
+  const changed=processes.map(p=>observeProcess(p).reason==='boot-changed');
   const ended=(server || Object.hasOwn(record,'starter')) && changed.every(Boolean);
   if(changed.some(Boolean) && !ended) throw Error('cannot verify existing name ownership (inconsistent-process-record); managed record retained');
   return ended;
