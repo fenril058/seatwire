@@ -61,8 +61,8 @@ test ! -e "$SEATWIRE_TEST_HOME/.claude/skills/seatwire"
 test ! -e "$SEATWIRE_TEST_HOME/.agents/skills/seatwire"
 test ! -e "$SEATWIRE_TEST_HOME/.config/systemd/user/seatwire.service"
 test ! -e "$SEATWIRE_TEST_HOME/.config/seatwire/hooks.json"
-! grep -q SessionStart "$SEATWIRE_TEST_HOME/.claude/settings.json"
-! grep -q SessionStart "$SEATWIRE_TEST_HOME/.codex/config.toml"
+if grep -q SessionStart "$SEATWIRE_TEST_HOME/.claude/settings.json"; then echo 'FAIL: disabling left a SessionStart hook in Claude Code settings' >&2; exit 1; fi
+if grep -q SessionStart "$SEATWIRE_TEST_HOME/.codex/config.toml"; then echo 'FAIL: disabling left a SessionStart hook in Codex settings' >&2; exit 1; fi
 grep -q sonnet "$SEATWIRE_TEST_HOME/.claude/settings.json"
 grep -q gpt-5 "$SEATWIRE_TEST_HOME/.codex/config.toml"
 test -f "$XDG_STATE_HOME/seatwire/messages.sqlite3"
@@ -84,7 +84,7 @@ command = hooks[0]["hooks"][0]["command"].split()
 assert command[1:] == ["hook", "--kind", "claude-code"], command
 assert os.access(command[0], os.X_OK), command
 PY
-! grep -q SessionStart "$SEATWIRE_TEST_HOME/.claude/settings.json"
+if grep -q SessionStart "$SEATWIRE_TEST_HOME/.claude/settings.json"; then echo 'FAIL: claudePlugin also put a SessionStart hook in Claude Code settings' >&2; exit 1; fi
 grep -q SessionStart "$SEATWIRE_TEST_HOME/.codex/config.toml"
 activate "$off"
 test ! -e "$skill_dir"
@@ -125,7 +125,7 @@ cp "$SEATWIRE_TEST_HOME/.codex/hooks.json" "$test_root/old-hooks.json"
 export SEATWIRE_TEST_ENABLE=1 SEATWIRE_TEST_UPDATE=1
 updated="$(nix build --impure --no-link --print-out-paths --expr "$expr" --log-format raw)"
 activate "$updated"
-! cmp -s "$test_root/old-hooks.json" "$SEATWIRE_TEST_HOME/.codex/hooks.json"
+if cmp -s "$test_root/old-hooks.json" "$SEATWIRE_TEST_HOME/.codex/hooks.json"; then echo 'FAIL: a package update left hooks.json unchanged' >&2; exit 1; fi
 grep -qx 'runtime trust fixture' "$SEATWIRE_TEST_HOME/.codex/config.toml"
 grep -qx 'credential fixture' "$SEATWIRE_TEST_HOME/.codex/auth.json"
 activate "$hooks_off"

@@ -75,18 +75,18 @@ printf '#!/bin/sh\nexec sleep 300\n' > "$test_root/fake-codex"
 chmod 700 "$test_root/fake-codex"
 SEATWIRE_CODEX="$test_root/fake-codex" "$on/home-path/bin/seatwire" --state-home "$SEATWIRE_TEST_HOME/.local/state" --team test spawn codex survivor > "$test_root/spawn.json"
 activate "$off"
-! systemctl --user is-active --quiet "$unit"
-! kill -0 "$worker_pid" 2>/dev/null
+if systemctl --user is-active --quiet "$unit"; then echo 'FAIL: disabling left the worker unit active' >&2; exit 1; fi
+if kill -0 "$worker_pid" 2>/dev/null; then echo 'FAIL: disabling left the worker process running' >&2; exit 1; fi
 test ! -e "$SEATWIRE_TEST_HOME/.config/systemd/user/$unit"
 test -f "$SEATWIRE_TEST_HOME/.local/state/seatwire/messages.sqlite3"
 "$on/home-path/bin/seatwire" --state-home "$SEATWIRE_TEST_HOME/.local/state" status > "$test_root/status.json"
 python3 - "$test_root/status.json" <<'PY'
 import json,sys
-assert any(x['name']=='survivor' and x['running'] for x in json.load(open(sys.argv[1]))['launches'])
+assert any(x['name']=='survivor' and x['running'] and x['agentRunning'] for x in json.load(open(sys.argv[1]))['launches'])
 PY
 activate "$on"
 wait_active
 "$on/home-path/bin/seatwire" --state-home "$SEATWIRE_TEST_HOME/.local/state" --name bob inbox | grep -q retained
 activate "$off"
-! systemctl --user is-active --quiet "$unit"
+if systemctl --user is-active --quiet "$unit"; then echo 'FAIL: disabling again left the worker unit active' >&2; exit 1; fi
 printf 'PASS: Home Manager stopped the running worker, preserved DB and managed agent, and restarted on re-enable\n'
