@@ -63,6 +63,20 @@ const r=spawnSync(${JSON.stringify(realTmux)},process.argv.slice(2),{stdio:'inhe
  assert.equal(s.status().find(a=>a.name==='reviewer').error,'hook acquired lock');
 });
 
+test('spawn --resume refuses values outside the session UUID pattern before reserving a launch',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'sw-resume-'));
+ const old={...process.env};const s=new Store(join(dir,'seatwire'));
+ const fake=join(dir,'codex');writeFileSync(fake,`#!${process.execPath}\nsetInterval(()=>{},1000);\n`,{mode:0o700});
+ process.env.SEATWIRE_CODEX=fake;process.env.XDG_RUNTIME_DIR=dir;process.env.XDG_STATE_HOME=dir;
+ t.after(()=>{try{despawn(s,'test','reviewer',true);}catch{}restoreEnvironment(old);s.close();rmSync(dir,{recursive:true,force:true});});
+ const rows=()=>['agents','launches'].map(table=>s.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n);
+ // Each has 36 hex digits and hyphens, but no SessionStart could report it: misplaced hyphens, version 0, variant c.
+ for(const resume of ['-'.repeat(36),'12345678123412341234123456789abc----','12345678-1234-0123-8123-123456789abc','12345678-1234-4123-c123-123456789abc']) {
+   assert.throws(()=>launch(s,'test','reviewer','codex',{cli:resolve('src/cli.mjs'),resume}),/exact session UUID/);
+   assert.deepEqual(rows(),[0,0],resume);
+ }
+});
+
 test('host validates a managed hook without relying on hook process ancestry', async t => {
  const {submitRegistration,reconcileRegistrations,waitReady}=await import('../src/registration.mjs');
  const {randomUUID}=await import('node:crypto');
