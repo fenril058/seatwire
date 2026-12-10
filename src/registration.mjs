@@ -32,8 +32,7 @@ export function submitRegistration(store, team, who, kind, launchId, input, env 
     // Pending requests bind the conversation before host validation publishes a target.
     // Commit revocation before reporting rejection; throwing inside tx would undo it.
     if (sessions.some(session => session !== payload.session)) {
-      launch.registrationRevoked = true;
-      store.db.prepare('UPDATE launches SET record=? WHERE team=? AND name=?').run(JSON.stringify(launch),team,who);
+      store.setLaunchRegistration(team, who, {registrationRevoked: true});
       store.db.prepare('UPDATE agents SET target=NULL,generation=?,lease=NULL,lease_until=0,error=? WHERE team=? AND name=?')
         .run(randomUUID(),'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch',team,who);
       store.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(launchId);
@@ -41,8 +40,7 @@ export function submitRegistration(store, team, who, kind, launchId, input, env 
       return;
     }
     if (!launch.mailboxSession) {
-      launch.mailboxSession = payload.session;
-      store.db.prepare('UPDATE launches SET record=? WHERE team=? AND name=?').run(JSON.stringify(launch),team,who);
+      store.setLaunchRegistration(team, who, {mailboxSession: payload.session});
     }
     if (target?.launchId === launchId) return; // Duplicate SessionStart preserves progress.
     store.db.prepare(`INSERT INTO pending_registrations(launch_id,team,name,payload,created) VALUES(?,?,?,?,?)
@@ -55,8 +53,8 @@ export function reconcileRegistrations(store) {
   const requests = store.db.prepare('SELECT * FROM pending_registrations WHERE error IS NULL ORDER BY created LIMIT 100').all();
   for (const request of requests) {
     try {
-      const row = store.db.prepare('SELECT record FROM launches WHERE team=? AND name=?').get(request.team,request.name);
-      const launch = row && JSON.parse(row.record);
+      const record = store.rawLaunchRecord(request.team,request.name);
+      const launch = record !== null && JSON.parse(record);
       if (!launch || launch.id !== request.launch_id) throw Error('launch reservation changed');
       if (launch.registrationRevoked) throw Error('launch registration revoked');
       if (launch.phase === 'launching' && alive(launch.starter)) continue;
@@ -67,7 +65,7 @@ export function reconcileRegistrations(store) {
       const target = { ...payload, ...launch.agent, pidNamespace:pidNamespace(), launchId: launch.id };
       if (launch.kind === 'codex') target.home = absolutePath(launch.home);
       else target.socketWitness = socketWitness(target.socket);
-      store.register(request.team,request.name,launch.kind,target,{record:row.record,payload:request.payload});
+      store.register(request.team,request.name,launch.kind,target,{record,payload:request.payload});
     } catch (error) {
       store.db.prepare('UPDATE pending_registrations SET error=? WHERE launch_id=? AND payload=?')
         .run(error.message,request.launch_id,request.payload);

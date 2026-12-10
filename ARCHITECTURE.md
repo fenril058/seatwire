@@ -213,6 +213,7 @@ Revocation commits before the hook reports an error, clears the target, lease an
 Old SessionStart events and claimed resume events cannot restore that launch, because their provenance cannot be distinguished.
 Recovery requires explicitly stopping the old launch and resuming the original UUID in a new managed launch through host process, launch and socket validation.
 Launch publication preserves registration metadata written concurrently by startup hooks.
+Store names the launch-record keys that registration writes; registration cannot write other keys, and spawn's updates keep those.
 Reconciliation compares the launch record and pending payload and checks revocation again inside the registration transaction.
 A previously claimed notification can still execute or finish external I/O after revocation, but its DB completion is fenced.
 See [session switching](docs/SESSION_SWITCH.md) for verification limits.

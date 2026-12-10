@@ -15,23 +15,11 @@ export function tmux(socket, args) {
 export const quote = s => `'${String(s).replaceAll("'", "'\\''")}'`;
 // tmux copies the spawner's environment. These identify that session or reach its transport.
 const SPAWNER_SESSION = ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDECODE', 'CLAUDE_PID'];
-export function readLaunch(store, team, who) {
-  const row = store.db.prepare('SELECT record FROM launches WHERE team=? AND name=?').get(team, who);
-  return row ? JSON.parse(row.record) : null;
-}
-export function updateLaunch(store, team, who, id, record) {
-  store.tx(() => {
-    const current = readLaunch(store,team,who);
-    if (!current || current.id !== id) throw Error('launch reservation changed');
-    // SessionStart may bind or revoke registration while tmux is still starting.
-    const next = {...record};
-    for (const key of ['mailboxSession','registrationRevoked']) if (key in current) next[key] = current[key];
-    store.db.prepare('UPDATE launches SET record=? WHERE team=? AND name=?').run(JSON.stringify(next),team,who);
-  });
-}
-function forget(store, team, who, record) {
-  store.db.prepare('DELETE FROM launches WHERE team=? AND name=? AND record=?').run(team, who, JSON.stringify(record));
-}
+// Launch records are read and written only through Store, which defines each writer's keys.
+export function readLaunch(store, team, who) { return store.launchRecord(team, who); }
+// SessionStart may bind or revoke registration while tmux is still starting; Store keeps those keys.
+export function updateLaunch(store, team, who, id, record) { store.updateLaunch(team, who, id, record); }
+function forget(store, team, who, record) { store.forgetLaunch(team, who, record); }
 // The random ID is a generation marker, not authentication against this OS user.
 export function observeServer(record) {
   const socketIdentity = socketWitness(record.socket);
@@ -59,13 +47,7 @@ export function launch(store, team, who, kind, { prompt = '', resume = '', cli }
   const home = process.env.CODEX_HOME || join(homedir(), '.codex');
   if (!isAbsolute(home)) throw Error('CODEX_HOME must be absolute');
   const reservation = { home, project: process.cwd(), id, phase: 'launching', socket, kind, created: Date.now(), starter: { pid: process.pid, witness: witness(process.pid), pidNamespace:pidNamespace() } };
-  store.tx(() => {
-    if (readLaunch(store, team, who)) throw Error('managed launch already exists; despawn it first');
-    const existing = store.db.prepare('SELECT target FROM agents WHERE team=? AND name=?').get(team, who);
-    if (existing?.target && requireObservedOwnership(JSON.parse(existing.target))) throw Error('agent name owned by live session');
-    store.db.prepare('INSERT INTO agents(team,name,kind,generation) VALUES(?,?,?,?) ON CONFLICT(team,name) DO NOTHING').run(team, who, kind, randomUUID());
-    store.db.prepare('INSERT INTO launches(team,name,record) VALUES(?,?,?)').run(team, who, JSON.stringify(reservation));
-  });
+  store.reserveLaunch(team, who, kind, reservation);
   const state = dirname(dirname(store.path));
   // Launch identity travels in the environment: Codex trusts a hook by its definition hash,
   // so an identical command keeps one review valid for later launches.
@@ -184,8 +166,7 @@ export function registrationDetail(registration, request, sessionObserved = fals
   return registration === 'failed' ? 'request-error' : registration;
 }
 export function launchStatus(store) {
-  return store.db.prepare('SELECT team,name,record FROM launches').all().map(({ record, ...row }) => {
-    const r = JSON.parse(record);
+  return store.launchRecords().map(({ record: r, ...row }) => {
     const pending = r.id && store.db.prepare('SELECT error FROM pending_registrations WHERE launch_id=?').get(r.id);
     const agent = store.db.prepare('SELECT target FROM agents WHERE team=? AND name=?').get(row.team,row.name);
     const target = agent?.target && JSON.parse(agent.target);
