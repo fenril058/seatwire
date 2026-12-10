@@ -443,7 +443,7 @@ Claude から spawn した Codex に、親 Claude の通知用ソケットとト
 過去bootの終了を確認できない旧launchingやfailed、server終了後の旧記録、必須情報の欠落、socketやPIDの交換、proc観測拒否では、両操作を拒否して記録を保持します。
 情報不足の記録を強制解除するCLI経路はなく、外部でserverを止めても自動解除できません。
 また、同一bootの旧targetのnamespace欠落はHook再実行やmanaged停止では解消しないため、同名resumeは引き続き拒否される場合があります。
-online表示の互換性、操作できる条件と個別レビューが必要な条件は[ARCHITECTURE.mdのプロセスの観測と名前の所有権](ARCHITECTURE.md#7-process-observation-and-name-ownership)を参照してください。
+操作できる条件は[ARCHITECTURE.mdのdespawn](ARCHITECTURE.md#despawn)を、online表示の互換性と個別レビューが必要な条件は[ARCHITECTURE.mdのプロセスの観測と名前の所有権](ARCHITECTURE.md#7-process-observation-and-name-ownership)を参照してください。
 管理下 launch で異なる session UUID を観測すると、初回 pending を含め、その launch の自動通知登録を失効させます。
 旧通知先と通知リース、再試行の状態、pending request を同じ transaction で無効化し、未読と ack 履歴は保持します。
 失効は DB の launch レコードに保存し、同じ launch 内では元 UUID の古い SessionStart も `source: resume` の入力も復旧に使いません。

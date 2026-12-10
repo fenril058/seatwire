@@ -24,16 +24,16 @@ The node24 flake check runs the same tests on Node.js 24.
 | `worker.mjs` | Notification worker heartbeat records and their observation |
 | `cli.mjs` | CLI commands, ordinary hook registration and the daemon loop |
 
-Message storage does not depend on terminal processes, and tmux is only the runtime for managed launches, so another runtime could replace tmux without changing message storage or agent transports.
+Message storage and agent transports do not depend on terminal processes, and tmux is only the runtime for managed launches.
 Nix owns the executable code, skills, hook configuration fragments and the user service; no installer modifies agent configuration.
 
 ## 2. State
 
-State is kept in `$XDG_STATE_HOME/seatwire`, by default `~/.local/state/seatwire`, and `--state-home PATH` selects another base.
+State is kept in `$XDG_STATE_HOME/seatwire`, by default `~/.local/state/seatwire`, and `--state-home PATH` selects another base; either base must be an absolute path.
 The process umask is 077.
 The directory must be a private directory owned by the user, and the database and its WAL and shared-memory files must be private regular files owned by the user.
 The threat model trusts other processes running as the same Unix user; team and agent names and launch IDs are not access control.
-When the directory or database cannot be written, the error names it and says how to grant access; seatwire never changes sandbox settings.
+When the state directory cannot be created, or SQLite cannot open the database for writing, the error names it and says how to grant access; seatwire never changes sandbox settings.
 
 The database `messages.sqlite3` uses WAL, `synchronous=FULL`, a five-second busy timeout and `BEGIN IMMEDIATE` transactions.
 
@@ -42,7 +42,7 @@ The database `messages.sqlite3` uses WAL, `synchronous=FULL`, a five-second busy
 | `agents` | A mailbox and its notification state | team, name |
 | `messages` | A message; `read_at` is its read receipt | id |
 | `launches` | A managed launch record, as one JSON object | team, name |
-| `pending_registrations` | A managed SessionStart request awaiting validation on the host | launch ID |
+| `pending_registrations` | A managed SessionStart request awaiting validation on the host, or one whose validation failed, with its error | launch ID |
 | `session_bindings` | The mailbox a session UUID belongs to | session UUID |
 
 The schema version is SQLite's user_version, now 2.
@@ -50,6 +50,7 @@ A new database is created at version 2 in one transaction, and version 1 is migr
 An unversioned database that contains a table, or any other version, is refused before the journal changes.
 `session_bindings` belongs to version 2 and is created whenever it is missing, without changing user_version, under the schema policy in [ADR 0009](docs/adr/0009-expand-contract-schema-changes.md).
 Data is never downgraded automatically.
+A schema-1 binary refuses a version 2 database, so returning to one needs a backup from before the migration; a schema-2 binary without `session_bindings` opens the database and ignores the table.
 
 Notification worker heartbeat records are separate files in `workers/` beside the database (section 8).
 
@@ -60,7 +61,7 @@ Team and agent names match `[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}`, and the team defaul
 Messages are addressed to a team and name, and a mailbox keeps its messages and receipts whatever happens to its notification target.
 
 The notification target is a JSON object naming the session to notify.
-Every target has the session UUID, the process ID, its witness (section 7), the observer's PID namespace and the project directory.
+Every target has the session UUID, the process ID, its witness (section 7), the observer's PID namespace when it could be read, and the project directory.
 A Codex target adds the Codex home directory.
 A Claude Code target adds the messaging socket, its identity, the token and the transcript path.
 A managed target adds its launch ID.
@@ -69,24 +70,25 @@ A managed target adds its launch ID.
 | --- | --- | --- | --- |
 | Offline | NULL | `register` without a session, or a spawn reservation for a new name | None |
 | Targeted | JSON | Ordinary registration, or validation of a managed request on the host | While unread messages are newer than the notification cursor |
-| Superseded | NULL; `error` names the successor | Another Claude Code session registering with the same process and socket (section 4) | None until the session registers again |
-| Revoked | NULL; `error` explains the revocation | A managed launch observing a second session UUID (section 5) | None until a new managed launch or `actas` registers a target |
+| Superseded | NULL; `error` names the successor | Another Claude Code session registering with the same process and socket (section 4) | None until a target is registered for the mailbox again |
+| Revoked | NULL; `error` explains the revocation | A managed launch observing a second session UUID (section 5) | None until a target is registered for the mailbox again |
 
 Writing a target that differs from the stored one starts a new generation and resets the notification cursor, lease, retry state and error.
 Writing an identical target changes nothing, so a repeated SessionStart keeps notification progress and an outstanding lease.
 Clearing a target, by supersession or revocation, starts a new generation and resets the lease and retry state, but keeps the cursor, messages, receipts and session binding.
+`register` without a session instead writes a NULL target like a changed target, even for a mailbox that is already offline: it starts a new generation, resets the cursor, lease, retry state and error, and can change the kind.
 Changing an existing target is subject to the ownership rules in section 7.
 
 `session_bindings` maps each session UUID to one kind, team and name ([ADR 0010](docs/adr/0010-session-bindings-apart-from-targets.md)).
 One mailbox can hold several session UUIDs, for example after a role is taken over or a managed launch is started again without resume.
 A registration that writes a target creates the binding in the same transaction; a pending managed request does not.
-Bindings are never deleted, and no command moves one.
+Bindings are never deleted, and only the adoption described below replaces one.
 No binding is created without a target.
 Registration refuses a session UUID that is bound to another mailbox or held by another mailbox's target.
 These checks run inside seatwire's writer transactions; the database itself has no constraint that stops an older binary or direct SQL from creating a duplicate.
 Existing duplicates are kept for reading rather than repaired, and no session or shared server is stopped to resolve them.
 
-Opening the store adopts bindings from targets that older schema-2 binaries wrote, and repeating the adoption changes nothing.
+Opening the store adopts bindings from the targets it holds, including those that older schema-2 binaries wrote, and repeating the adoption changes nothing.
 A session UUID held by exactly one target is bound to that mailbox, replacing a binding that names another mailbox.
 A session UUID held by several targets gets no new binding, and an existing binding is ignored while another mailbox's target also holds its UUID, so the ambiguity error and explicit team selection remain.
 A session UUID that appears in neither a target nor a binding, such as one whose target an older binary cleared, selects no mailbox.
@@ -99,7 +101,7 @@ A session UUID comes only from SessionStart input or the agent's environment, ne
 Codex supplies `CODEX_THREAD_ID`; Claude Code supplies `CLAUDE_CODE_SESSION_ID`, and `CLAUDE_SESSION_ID` is accepted for compatibility.
 A session UUID must match the UUID format with a version from 1 to 8 and the RFC variant.
 Ordinary registration and automatic naming fail when hook input disagrees with the environment; a managed request from a pane with SEATWIRE_NAME, as every spawned pane has, takes the session UUID from the hook input without that comparison.
-A session without an explicit name gets the automatic name `KIND-UUID`.
+A session that registers for the first time without an explicit name gets the automatic name `KIND-UUID`.
 
 ### Ordinary registration
 
@@ -107,6 +109,7 @@ A SessionStart hook without a launch ID registers the session directly.
 Its target uses the nearest ancestor process named `codex` or `claude`, found within twenty parents, and the canonical form of the input cwd, or of the hook's own cwd without one, as the project; a path that does not resolve is kept as given.
 A Codex target takes its home from `CODEX_HOME`, by default `~/.codex`, which must be an absolute path.
 A Claude Code target takes the socket from `CLAUDE_CODE_MESSAGING_SOCKET`, which must be a socket owned by the user, and the token from `CLAUDE_CODE_MESSAGING_TOKEN`.
+Paths from hook input and the environment must be absolute and free of control characters; the socket variable may carry a `uds:` prefix, and a nonempty token may contain only letters, digits, `.`, `_` and `-`.
 `actas` builds the same target from the environment and registers it under `--name`, SEATWIRE_NAME or the automatic name, without the team selection and source rules below.
 
 The team of a new registration comes from the worktree of the input cwd ([ADR 0013](docs/adr/0013-select-ordinary-session-team-by-worktree.md)).
@@ -120,7 +123,7 @@ Settings and the root are observed before the writer transaction, and the sessio
    An explicit team (`--team` or the hook's SEATWIRE_TEAM) or name that contradicts them is refused, and the settings are not applied.
    A resumed conversation whose role another conversation took over therefore returns to its mailbox under the ownership rules in section 7: a live or unobservable successor keeps the name and the resume is refused, and an exited one is replaced.
 5. In a configured worktree, an unknown session UUID registers only for startup, clear or fork.
-   Resume and compact are refused because the original identity cannot be restored, and so is a session whose automatic name already exists as a mailbox.
+   Resume and compact are refused because the original identity cannot be restored, and so is a session whose automatic name already exists as a mailbox in any team, even when a name is given.
 6. A new registration takes its team from `--team`, then the hook's SEATWIRE_TEAM, then the settings, then `default`.
    Without `--team`, a hook environment that disagrees with the settings is refused.
    The name is `--name` or SEATWIRE_NAME, otherwise the automatic name.
@@ -136,15 +139,16 @@ Settings and the root are observed before the writer transaction, and the sessio
 
 In an unconfigured worktree, steps 2 and 5 do not apply, so SessionStart input without a source is accepted.
 Without a source, a resume of a session UUID that has neither a binding nor a target cannot be told from a new session, so it may register under the default team.
-The target's project and peers filtering use the input cwd regardless of the worktree root.
+The target's project is the input cwd regardless of the worktree root, and `peers` compares it with the caller's own cwd (section 6).
 
 ### Project-team settings
 
 The settings file is `$XDG_CONFIG_HOME/seatwire/projects.json`, by default `~/.config/seatwire/projects.json`, in the form `{"version":1,"projects":{"/absolute/worktree/root":"team"}}`.
 It must be a regular file owned by the user, not writable by group or others, at most 64 KiB, and not a symlink.
-Each key must be an absolute path that resolves, each team must be a valid team name, and keys that resolve to the same canonical path are refused.
+The object has no other top-level keys, each key of `projects` must be an absolute path that resolves, each team must be a valid team name, and keys that resolve to the same canonical path are refused.
 A missing file, or an empty `projects` object, means no worktree is configured, and Git is not run.
 Any other invalid or unreadable settings stop ordinary registration in every directory, and the error names the settings file.
+A relative `XDG_CONFIG_HOME` stops it in the same way, and `doctor` then reports no settings file.
 A configured root that no longer resolves also stops ordinary registration in every directory, and the error names the entry ([ADR 0011](docs/adr/0011-missing-project-root-refuses-registration.md)).
 
 The worktree root is `git rev-parse --show-toplevel` run in the canonical input cwd.
@@ -173,18 +177,18 @@ Codex targets are never superseded.
 2. More than one distinct session UUID in the environment, or an invalid one, fails.
 3. An inherited SEATWIRE_NAME without a session UUID selects that mailbox.
    With a session UUID, that mailbox's target must hold the same session, or, when the mailbox has no target, its binding must name that mailbox.
-4. A session UUID selects its bound mailbox, if any, within the selected team.
-5. Otherwise a session UUID selects the target holding it.
-   Without a session UUID, the target whose witness matches the nearest live `codex` or `claude` ancestor is selected, only while its process is alive.
+4. A session UUID selects its bound mailbox, if any, within the selected team, or in any team when no team is selected.
+5. Otherwise a session UUID selects the target holding it, in the same scope.
+   Without a session UUID, a target whose witness matches the nearest `codex` or `claude` ancestor of its kind is selected, only while its process is alive.
 6. Anything other than exactly one candidate fails.
 
 A session UUID selects its mailbox even when its process has exited or is hidden by a PID namespace.
-`peers`, `spawn`, `despawn` and `retry` take their default team from the same resolution when it succeeds.
+Without `--team` or SEATWIRE_TEAM, `peers`, `spawn`, `despawn` and `retry` take their team from the same resolution: no candidate falls back to `default`, and an invalid or ambiguous identity fails the command.
 
 ## 5. Managed launches
 
-`seatwire spawn KIND NAME` starts an agent in a dedicated tmux server, with `--boot-prompt`, `--resume UUID`, `--wait-ready` and `--ready-timeout MS` as options.
-A `--resume` value must match the session UUID format.
+`seatwire spawn KIND NAME` starts an agent in a dedicated tmux server, with `--boot-prompt TEXT`, `--resume UUID`, `--wait-ready` and `--ready-timeout MS` as options.
+A nonempty `--resume` value must match the session UUID format and is passed to the agent; the launch records whichever session UUID its first request reports.
 
 Spawn reserves the launch before starting tmux.
 The reservation refuses a name that already has a launch record or whose existing target's owner is alive or cannot be observed (section 7).
@@ -194,7 +198,7 @@ The tmux server uses a private socket in `$XDG_RUNTIME_DIR/seatwire-tmux`, or be
 Before reserving, spawn refuses a relative runtime base, a `seatwire-tmux` that is not a private directory owned by the user, a socket path over 100 bytes and a relative `CODEX_HOME`, for either kind.
 The pane runs the agent with `exec`, so an exited agent leaves no shell behind.
 The pane environment sets SEATWIRE_LAUNCH_ID, SEATWIRE_TEAM, SEATWIRE_NAME and XDG_STATE_HOME, and removes the spawner's session UUIDs, Claude Code messaging socket and token, and Claude Code nesting markers.
-The managed SessionStart command is `node CLI --state-home STATE hook --kind KIND`, the same for every launch of a kind ([ADR 0008](docs/adr/0008-fixed-managed-sessionstart-command.md)).
+The managed SessionStart command is `node CLI --state-home STATE hook --kind KIND`, the same for every launch of a kind from one package and state directory ([ADR 0008](docs/adr/0008-fixed-managed-sessionstart-command.md)).
 Codex runs with `--no-daemon` and receives the hook through `-c`; Claude Code receives it through `--settings`.
 The server stores the launch ID in its global `@seatwire-launch` option.
 
@@ -204,10 +208,11 @@ The server stores the launch ID in its global `@seatwire-launch` option.
 | `running` | The server and agent processes are recorded | Despawn removes the record |
 | `failed` | Starting failed and the tmux server could not be confirmed gone | Despawn removes the record |
 
-A start failure removes the reservation when the socket is gone or the server is confirmed and its session killed; otherwise the record stays in `failed` with the error.
-Spawn and despawn remove a launch record only if it is unchanged since they read it, so a start failure after a SessionStart request has written `mailboxSession` leaves the record in `launching`.
+Spawn and despawn remove a launch record only if it is unchanged since they read it.
+A start failure cleans up when the socket is not found, or when the server is confirmed and its session killed, and then removes the reservation; a record to which a SessionStart request has written `mailboxSession` is therefore not removed and stays in `launching`.
+Without cleanup, the record moves to `failed` with the error and keeps its registration keys.
 
-The launch record is one JSON object with two writers, and Store limits each writer to its own keys.
+The launch record is one JSON object with two writers.
 
 | Keys | Writer | Meaning |
 | --- | --- | --- |
@@ -217,12 +222,12 @@ The launch record is one JSON object with two writers, and Store limits each wri
 | `mailboxSession` | registration | The first session UUID the launch reported |
 | `registrationRevoked` | registration | Set when the launch reported a second session UUID |
 
-Spawn's updates keep the registration keys, and registration cannot write any other key.
+Store keeps the registration keys through spawn's updates and refuses any other key from registration.
 
 ### Registration of managed sessions
 
 The host verifies and publishes managed targets ([ADR 0004](docs/adr/0004-host-publishes-managed-targets.md)).
-A SessionStart hook with SEATWIRE_LAUNCH_ID submits a request instead of registering, without reading `/proc`.
+A SessionStart hook with SEATWIRE_LAUNCH_ID, or with `--launch-id`, which takes precedence, submits a request instead of registering, without reading `/proc`; `actas` refuses `--launch-id`.
 The request carries the session UUID and the input cwd, plus the Claude Code socket, token and transcript path, in at most 64 KiB.
 The launch must match the launch ID and kind and be `launching` or `running`, and the cwd must match the launch's project.
 
@@ -230,24 +235,25 @@ The first session UUID is recorded in `mailboxSession`.
 A request whose session UUID differs from `mailboxSession`, from this launch's target or from a pending request revokes the launch ([ADR 0006](docs/adr/0006-revoke-managed-launch-on-session-change.md)).
 Revocation sets `registrationRevoked`, clears the target and its retry state, deletes the pending request and starts a new generation, and commits before the hook reports the error.
 A revoked launch accepts no request, whatever session UUID or source it reports.
-Managed notification returns only through a new launch: once `despawn` has removed the record, which needs the agent to have exited or `--force`, `spawn --resume` of the original session UUID under the same team and name registers it again.
-`actas` is ordinary registration and does not check the revocation.
+Notification returns only when a target is registered for the mailbox again.
+For a managed session, the old launch is stopped with `despawn`, its agent is confirmed to have exited, since a forced despawn can return `forced stop requested; agent still exiting`, and a new launch under the same team and name runs `spawn --resume` of the original session UUID; its request is validated like any other.
+`actas` and an ordinary SessionStart are ordinary registration and do not check the revocation.
 A repeated SessionStart for a launch that already has its target changes nothing.
 
-The daemon and `--wait-ready` validate up to 100 requests without an error, oldest first.
+Each pass of the daemon and of `--wait-ready` takes up to 100 requests without an error, oldest first, across all launches; a request that waits still counts toward the 100.
 A request waits while the launch is `launching` and its starter is alive.
 Otherwise the launch must be `running` and not revoked, with its server and agent alive, its socket identity, `@seatwire-launch` value and server witness unchanged, and the same project.
 The target combines the request with the agent's process, the validator's PID namespace and the launch ID; a Codex target takes the launch's home, and a Claude Code target records the socket identity.
 Registration then checks again, inside its transaction, that the launch is not revoked and that the launch record and request are unchanged.
-A failure is recorded on the request unless the request was replaced meanwhile.
+A failure is recorded on the request while its payload is unchanged, so a request deleted or replaced with a different payload meanwhile does not receive it.
 A request with an error is not validated again; a later SessionStart of the same launch and session UUID replaces it and clears the error.
 
 A managed target counts as alive only while its launch record has the same launch ID, is `running` and not revoked, its server is alive, and the agent's PID and witness match the target.
 
 `--wait-ready` waits from 1 to 300000 milliseconds, by default 30000, for a validated live target; readiness does not show that the model has run.
-It fails when the request records an error, the launch is revoked or replaced, or the agent exits, and a timeout reports the last registration detail.
+It fails when the request records an error, the launch is revoked or replaced, or the agent is no longer observed alive; the deadline is checked between passes, and a timeout reports the last registration detail.
 A failed wait keeps the launch and its agent; they are inspected with `status` or stopped with `despawn`.
-`status` reports each launch's phase, whether its server and agent run, whether a `launching` record was abandoned by its starter, its error, and its registration: `ready`, `pending`, `failed` or `revoked`.
+`status` reports each launch's phase, whether its server and agent are observed alive, whether the starter of a `launching` record is no longer observed alive (`abandoned`), its error, and its registration: `ready`, `pending`, `failed` or `revoked`.
 The registration detail splits `pending` into `request-not-received`, `session-observed` and `awaiting-host-validation`, reports `failed` as `request-error`, and otherwise repeats the registration.
 
 ### Despawn
@@ -256,17 +262,18 @@ The registration detail splits `pending` into `request-not-received`, `session-o
 
 1. A record whose server, or starter without a server, and every recorded process have valid previous-boot witnesses is removed as `already stopped`, without touching any process or socket.
    A record that mixes previous-boot and other evidence is retained and refused.
-2. A record without a PID namespace on any process is operated on only while it is `running` and its socket identity, launch ID and server PID and witness all match the live server.
+2. A record without a PID namespace on any process is operated on only while it is `running`, the caller passes the procfs check in section 7, and its socket identity, launch ID and server PID and witness all match the live server.
    The tmux command itself runs only if the server still has that launch ID and PID.
    This path never fills in a missing PID namespace and is not evidence of exit or of name ownership.
 3. Otherwise, a `launching` record whose starter is alive is refused.
    A recorded server that has exited removes the record as `already stopped`.
    Without a recorded server, a missing socket removes the record only when the starter has exited.
-   An unobservable server, starter or socket is refused and the record is retained.
+   An unobservable server, or an unobservable starter or socket where these checks need it, is refused and the record is retained.
+   Before any tmux command, the server must still match the recorded socket identity, launch ID and, when recorded, server PID and witness.
 4. Normal despawn sends an interrupt to the pane and keeps the record.
    `--force` kills the tmux session, removes the record if it is unchanged, and waits up to ten seconds for the agent to exit.
 
-Disabling Home Manager stops the notification worker but never despawns.
+Disabling the Home Manager module removes the user service, which Home Manager stops on activation when it manages user services; it never despawns.
 Hook trust is the agent's responsibility and is never granted or bypassed.
 
 ## 6. Notifications
@@ -274,13 +281,13 @@ Hook trust is the agent's responsibility and is never granted or bypassed.
 A notification only asks the agent to read its inbox ([ADR 0003](docs/adr/0003-notifications-only-prompt-an-inbox-read.md)).
 A message is committed before any notification about it, and only an explicit `ack` sets its receipt.
 
-The daemon loop validates pending registration requests and makes at most one notification attempt per iteration, sleeping one second when there was no work.
-A claim, in one transaction, picks a targeted mailbox without a live lease, past its retry time and with an unread message newer than its cursor, and leases it for thirty seconds with a random lease ID.
+The daemon loop validates pending registration requests and makes at most one notification attempt per iteration, sleeping one second when it claimed no notification.
+A claim, in one transaction, picks a targeted mailbox, in no defined order, without a live lease, past its retry time and with an unread message newer than its cursor, and leases it for thirty seconds with a random lease ID.
 Leases serialize workers, and the claim of a crashed worker expires.
 An attempt first requires the target to be alive.
-Codex receives the text through `codex queue` for the target's thread and home, using SEATWIRE_CODEX or `codex`, and must report it queued within five seconds.
-Claude Code receives it through the messaging socket, which must still have the recorded identity, with the token and the lease ID; the attempt succeeds when the write to the socket completes within five seconds, and Claude Code sends no reply.
-The Claude Code message uses bypass mode when the latest permission mode in the last 1 MiB of the transcript is `bypassPermissions`; an unreadable transcript, or a tail without a mode, uses the ordinary mode.
+Codex receives the text through `codex queue` for the target's thread and home, using SEATWIRE_CODEX or `codex`; the command must exit successfully within five seconds and print a queue confirmation for that thread.
+Claude Code receives it through the messaging socket, which must still have the recorded identity, after an authentication line when a token is set; the attempt succeeds when the write to the socket completes within five seconds, and no reply is read.
+The Claude Code message claims bypass mode when the latest permission mode in the last 1 MiB of the transcript is `bypassPermissions`; otherwise, including for an unreadable transcript or a tail without a mode, it claims no permission mode.
 
 The text is `[seatwire:GENERATION:UPTO] New messages.`, followed by the `inbox` command line for that mailbox and state directory and the instruction to acknowledge only handled message IDs.
 It states that reading or replying does not mark messages read, and it never contains a message body.
@@ -288,11 +295,12 @@ It states that reading or replying does not mark messages read, and it never con
 A completion is written only when the generation and lease are unchanged.
 Success moves the cursor to the newest unread message ID of the claim and clears the failures, error and retry time.
 Failure records the error, counts it and sets the retry time to `min(60 s, 1 s × 2^min(n, 6))` from now, where n is the number of consecutive failures before this one.
+If writing a success fails, the same claim is completed as a failure with that error.
 A new target, a cleared target and `retry` start a new generation, so completions of earlier claims are ignored.
 `retry NAME` requires a target, refuses while a lease is live, and resets the cursor, retry state and error without touching messages or receipts.
 
 The daemon treats SQLITE_BUSY that outlasts the busy timeout as transient: it warns once per episode, retries on the next iteration and reports when the lock is released.
-A completion that fails this way leaves a successful notification unrecorded, so it may repeat.
+A completion that fails this way leaves the attempt unrecorded, so a successful notification may repeat.
 Transport and validation failures are recorded as described above and do not end the loop.
 Any other error that escapes an iteration ends the process, including SQLITE_LOCKED, a conflict within one connection that waiting does not resolve.
 So do a lock timeout while opening the store at startup and, under `daemon --once`, SQLITE_BUSY.
@@ -306,7 +314,7 @@ So do a lock timeout while opening the store at startup and, under `daemon --onc
 | --- | --- |
 | `idle` | No unread messages |
 | `no-target` | Unread messages and no target |
-| `offline` | The target is known not to be running |
+| `offline` | The caller's availability check gives `online: false` |
 | `accepted-unacknowledged` | Every unread message is at or below the cursor |
 | `in-flight` | A lease is live |
 | `failed` | The last attempt failed |
@@ -323,38 +331,40 @@ A live lease means in-flight work or an unexpired abandoned claim, not proof of 
 | `notification` | Condition |
 | --- | --- |
 | `none` | The recipient has no target |
-| `recipient not running` | The target is known not to be running |
+| `recipient not running` | The sender's availability check gives `online: false` |
 | `failing` | The last attempt failed |
 | `pending` | Otherwise, with the recipient's `online` value |
 
-These states describe whether the host will try to prompt the recipient, not whether it processed the message.
+These states are the sender's view when it sends and do not show that the recipient processed the message.
+The worker claims eligible mailboxes regardless of them and checks liveness itself before each attempt.
 
 ### Availability
 
 `online` is `true`, `false` or `null`:
 
-- `null` when the target records another PID namespace than the caller's, or when the target records one and the caller cannot observe its process (section 7);
-- `false` when the target is not alive, including a target with a malformed witness;
+- `false` when the mailbox has no target;
+- `null` when the target records another PID namespace than the caller's, even with a previous-boot witness, or when the target records one and the caller cannot observe its process (section 7);
+- `false` when the target is not alive, including a target with a malformed witness and a managed target whose launch fails the check in section 5, so `false` does not by itself show that the agent exited;
 - `null` when the process is a shared Codex app-server or its command line cannot be read;
 - `true` otherwise.
 
 Availability is reported separately from the mailbox and from the liveness check that delivery uses.
 
-`peers` lists a team's mailboxes with their project, kind, name, error and availability, never transport credentials.
-Without `--all`, it keeps only mailboxes in the caller's canonical project whose availability is not `false`.
+`peers` lists a team's mailboxes by name with their project, kind, error and availability, never transport credentials.
+Without `--all`, it keeps only mailboxes whose availability is not `false` and whose project has the same canonical directory as the caller's cwd, a comparison that runs neither Git nor a shell.
 
 ### Messages
 
 A message body is 1 byte to 1 MiB, and both sender and recipient must exist in the team.
 `reply` requires a message the caller received, sends to its sender, and does not acknowledge the original.
-`ack` takes explicit IDs of messages the caller received and refuses an empty list or an ID that is not a positive integer.
+`ack` takes explicit IDs of messages the caller received and, before acknowledging any, refuses an empty list or an ID that is not a positive safe integer.
 It ignores IDs of other mailboxes, unknown IDs, repeated IDs and messages already acknowledged, and reports how many messages it newly acknowledged.
 `inbox` lists unread messages and `history` lists sent and received messages, in ascending ID order without a limit and without marking them read.
 
 ## 7. Process observation and name ownership
 
 A process witness is `BOOT_ID:PID:START_TIME`, where the start time is field 22 of `/proc/PID/stat`.
-Every liveness decision starts from one observation of a recorded process, evaluated in this order:
+Every liveness decision, except the comparison for records without a PID namespace described below, starts from one observation of a recorded process, evaluated in this order:
 
 | Result | Reason | Condition |
 | --- | --- | --- |
@@ -375,7 +385,7 @@ The boot ID is compared before the PID namespace, so a previous-boot witness pro
 
 | Use | present | absent | unknown |
 | --- | --- | --- | --- |
-| Ownership changes | The owner keeps the name | The name is released | Refused, except an identical target |
+| Ownership changes | The owner keeps the name | The change proceeds under the other rules | Refused, except an identical target |
 | Delivery, managed launch checks, command identity without a UUID | Alive | Not alive | Not alive |
 | `online` | `true` or `null` (section 6) | `false` | `null`, except `false` for an invalid record |
 | Worker diagnostics | `online: true` | `online: false` | `online: null` |
@@ -402,7 +412,8 @@ Neither the same session UUID, a resume source nor an explicit name bypasses an 
 A target without a PID namespace, or with a malformed witness, cannot be released within the same boot; an identical target, mailbox reads by session UUID and operations on the mailbox itself still work.
 Running the hook again does not refresh such a target, and a forced despawn does not refresh it or delete its target, unread messages or receipts.
 A launch record that cannot be verified is not removed when its server is stopped from outside within the same boot, so a spawn of the same name stays refused.
-No command force-releases such records; they need individual review.
+No command force-releases such records.
+They are rechecked from the normal host context, and a record whose ownership still cannot be proven needs an individual review with its own approval.
 
 Clear, fork, Claude Code supersession and managed revocation are separate rules and are not triggered by an observation failure.
 
@@ -416,9 +427,9 @@ A record holds its ID, PID, witness, PID namespace, mode (`daemon` or `once`) an
 
 Readers inspect at most 128 directory entries and 4096 bytes per record, with no-follow, nonblocking opens of private regular files.
 A record's process is observed as in section 7; an observation error is unknown, and a replaced witness is reported as `process-replaced`.
-A record is `stopped` when it has a stop time or its process is observed absent, `unknown` when its times are in the future or out of order, `stale` after thirty seconds without an update, and `recent` otherwise.
+A record is `stopped` when it has a stop time or its process is observed absent, `unknown` when its times are in the future or out of order, `stale` after thirty seconds without an update, and `recent` otherwise, so a record whose process cannot be observed is judged by its times alone.
 `stale` is not a confirmed exit, and `stopped` can also mean that the loop ended while the process has not exited yet.
-The observation is incomplete (`complete: false`) when the directory cannot be read, has more than 128 entries, or holds a record that is unreadable, invalid or `unknown`.
+The observation is incomplete (`complete: false`) when the directory cannot be read, has more than 128 entries, or holds a record that is unreadable, invalid or `unknown`; a missing directory gives a complete observation without records.
 Single-run records keep their last activity but do not count as a continuous worker.
 The aggregate state is `recent` when any daemon record is recent, even if the observation is incomplete; otherwise `unknown` when it is incomplete, then `stale`, `stopped` or `missing` by the daemon records found.
 
@@ -432,7 +443,8 @@ Older schema-2 binaries ignore these files.
 ## 9. Integration
 
 Skills give both agents the CLI workflow, and SessionStart hooks register sessions.
-By default, the Home Manager module `programs.seatwire` installs only the package, the skill for Claude Code (`~/.claude/skills/seatwire`) and for Codex (`~/.agents/skills/seatwire`), the hook fragment `$XDG_CONFIG_HOME/seatwire/hooks.json` and the user service `seatwire.service`.
+The Home Manager module `programs.seatwire` is disabled by default.
+Enabled with its other options at their defaults, it installs only the package, the skill for Claude Code (`~/.claude/skills/seatwire`) and for Codex (`~/.agents/skills/seatwire`), the hook fragment `$XDG_CONFIG_HOME/seatwire/hooks.json` and the user service `seatwire.service`; the fragment itself activates no hook.
 The service runs `seatwire daemon` with `UMask=0077`, restarts on failure, and sets `XDG_STATE_HOME` and a PATH of the Home Manager profile's `bin`, `/usr/bin` and `/bin`.
 `codexExecutable`, by default null, must be an absolute path and is passed as `SEATWIRE_CODEX`; without it the worker runs `codex` from that PATH.
 
@@ -454,13 +466,13 @@ The host notification worker performs socket and queue operations outside agent 
 
 ## 10. Limits
 
-- Process witnesses, PID namespaces, procfs and Unix ownership checks are Linux-specific; native Windows would need process, ACL and notification adapters and is not supported.
+- Process witnesses, PID namespaces, procfs and Unix ownership checks are Linux-specific; native Windows is not supported.
 - The Claude Code socket and the Codex queue are version-dependent internal interfaces of the agents, reached through the pinned agmsg modules, and no range of compatible versions is claimed.
 - Exactly-once notification is not claimed: an ambiguous transport failure, an unrecorded completion, or a paused worker whose lease expired can repeat a notification.
 - A notification already claimed before a revocation can still be delivered; revocation fences only later claims and completions.
-- A conversation switch inside a managed launch is noticed only when its SessionStart arrives.
+- A conversation switch inside a managed launch is noticed only when its SessionStart request passes the launch, kind, phase and project checks (section 5).
 - A live shared Codex app-server does not show that a thread has an attached UI or can run a turn; the host still queues to the exact thread, its availability is `null`, and read receipts remain the evidence of processing.
-- Ordinary registration needs a recognizable agent ancestor process; sessions are never attached by guessing a process.
+- Ordinary registration needs a recognizable agent ancestor process; sessions are never attached, and transports never addressed, by guessing a process or a recent file.
 - There is no fallback to typing into a terminal, no agent restart supervisor, no remote messaging and no role orchestration.
 - A spawn socket file can remain after its tmux server exits (Issue #6), and worker records are not deleted.
 - Runtime validation protects session metadata and message IDs; the code has no static type checking.

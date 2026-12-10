@@ -561,7 +561,7 @@ Claude Code's source values were observed earlier ([Claude session UUID](#claude
 
 The tests used isolated state and Node stand-ins, and did not run a Home Manager switch, change existing hooks or restart services.
 Home Manager application, hook trust review and a live end-to-end run with real agents were left to later approved steps and had not been done when the change merged.
-For such a run, the settings are placed only in a dedicated worktree, and the team, session UUID, state, hook target and actual registration are checked before sending.
+For such a run, the user-level settings map only a dedicated worktree, and the team, session UUID, state, hook target and actual registration are checked before sending.
 
 ## Live collaboration with project team selection (2026-11-19)
 
