@@ -1,8 +1,14 @@
 import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { ancestor, witness } from './identity.mjs';
 
 export const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+// An absolute path without control characters, as accepted from hook input, environment and settings.
+export function isAbsolutePath(value) { return typeof value === 'string' && isAbsolute(value) && !/[\x00-\x1f]/.test(value); }
+export function absolutePath(value) {
+  if (!isAbsolutePath(value)) throw Error('invalid absolute path');
+  return value;
+}
 // Claude Code sets CLAUDE_CODE_SESSION_ID; CLAUDE_SESSION_ID is accepted for compatibility.
 const SESSION_ENV = {codex: ['CODEX_THREAD_ID'], 'claude-code': ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID']};
 function suppliedSessions(names, env) { return [...new Set(names.map(name => env[name]).filter(Boolean))]; }

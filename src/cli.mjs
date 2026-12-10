@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
-import { isAbsolute, join, dirname } from 'node:path';
+import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { Store, sqliteBusyError } from './store.mjs';
@@ -11,21 +11,20 @@ import { launch, despawn, launchStatus } from './spawn.mjs';
 import { submitRegistration, reconcileRegistrations, waitReady } from './registration.mjs';
 import { tick } from './notify.mjs';
 import { startWorker, workerStatus } from './worker.mjs';
-import { sessionId, automaticName, currentIdentity, projectPath } from './context.mjs';
+import { sessionId, automaticName, currentIdentity, projectPath, absolutePath } from './context.mjs';
 import { projectTeam, projectSettings } from './projects.mjs';
-function absolute(v) { if (!isAbsolute(v || '') || /[\x00-\x1f]/.test(v)) throw Error('invalid absolute path'); return v; }
 export function registration(kind, input={}, env=process.env) {
   if (!['codex','claude-code'].includes(kind)) throw Error('unknown agent kind');
   const session = sessionId(kind, input, env);
   const pid = ancestor(kind);
-  const target = { session,pid,witness:witness(pid),pidNamespace:pidNamespace(),project:projectPath(absolute(input.cwd || process.cwd())) };
-  if (kind==='codex') target.home=absolute(env.CODEX_HOME || join(homedir(),'.codex'));
+  const target = { session,pid,witness:witness(pid),pidNamespace:pidNamespace(),project:projectPath(absolutePath(input.cwd || process.cwd())) };
+  if (kind==='codex') target.home=absolutePath(env.CODEX_HOME || join(homedir(),'.codex'));
   else {
-    target.socket=absolute((env.CLAUDE_CODE_MESSAGING_SOCKET || '').replace(/^uds:/,''));
+    target.socket=absolutePath((env.CLAUDE_CODE_MESSAGING_SOCKET || '').replace(/^uds:/,''));
     target.socketWitness=socketWitness(target.socket);
     target.token=env.CLAUDE_CODE_MESSAGING_TOKEN || '';
     if (target.token && !/^[A-Za-z0-9._-]+$/.test(target.token)) throw Error('invalid messaging token');
-    target.transcript=input.transcript_path ? absolute(input.transcript_path) : '';
+    target.transcript=input.transcript_path ? absolutePath(input.transcript_path) : '';
   }
   return target;
 }
@@ -53,7 +52,7 @@ spawn KIND NAME [--boot-prompt TEXT] [--resume UUID] [--wait-ready] [--ready-tim
 despawn NAME [--force]           Interrupt or explicitly kill a managed session
 Use --state-home PATH to select an explicit XDG state base.
 SessionStart automatically assigns an identity; explicit team/name override it.`); return; }
-  const store=new Store(v['state-home'] ? join(absolute(v['state-home']),'seatwire') : undefined);
+  const store=new Store(v['state-home'] ? join(absolutePath(v['state-home']),'seatwire') : undefined);
   try {
     let result;
     if (['send','inbox','history','ack','reply','whoami'].includes(command)) {
