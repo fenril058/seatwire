@@ -200,6 +200,7 @@ seatwire ack 1
 
 `peers` は同じチームで、現在の作業ディレクトリに登録されたセッションを表示します。
 生存を確認できれば `online: true`、別の PID namespace や共有 Codex app-server により個別セッションの状態を確認できなければ `online: null` を返します。
+同じ PID namespace でも、権限などで `/proc` からプロセスを観測できなければ `online: null` です。
 終了を確認できた宛先は通常表示から除きます。
 `peers --all` は同じチームの別ディレクトリとオフラインの宛先も表示します。
 ディレクトリはシンボリックリンクを解決して比較し、Git worktree 間を自動で同一視しません。
