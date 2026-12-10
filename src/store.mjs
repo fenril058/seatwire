@@ -146,6 +146,24 @@ export class Store {
   forgetLaunch(team, who, record) {
     this.db.prepare('DELETE FROM launches WHERE team=? AND name=? AND record=?').run(team, who, JSON.stringify(record));
   }
+  // Revoke automatic registration for a launch that observed another session UUID, inside the
+  // caller's transaction. Unlike supersede(), clearing this target keeps the retry counters.
+  revokeLaunchRegistration(team, who, launchId) {
+    this.setLaunchRegistration(team, who, {registrationRevoked: true});
+    this.db.prepare('UPDATE agents SET target=NULL,generation=?,lease=NULL,lease_until=0,error=? WHERE team=? AND name=?')
+      .run(randomUUID(),'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch',team,who);
+    this.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(launchId);
+  }
+  // A SessionStart request awaiting host validation; repeating it replaces the payload and clears its error.
+  requestRegistration(launchId, team, who, payload) {
+    this.db.prepare(`INSERT INTO pending_registrations(launch_id,team,name,payload,created) VALUES(?,?,?,?,?)
+      ON CONFLICT(launch_id) DO UPDATE SET payload=excluded.payload,error=NULL,created=excluded.created`)
+      .run(launchId,team,who,payload,Date.now());
+  }
+  // Record why host validation refused a request, unless the request was replaced meanwhile.
+  failRegistrationRequest(launchId, payload, error) {
+    this.db.prepare('UPDATE pending_registrations SET error=? WHERE launch_id=? AND payload=?').run(error,launchId,payload);
+  }
   // Mailboxes that have a notification target, optionally within one team, with the target parsed.
   targets(team) {
     return this.db.prepare('SELECT team,name,kind,target FROM agents WHERE target IS NOT NULL AND (? IS NULL OR team=?)').all(team || null,team || null)
