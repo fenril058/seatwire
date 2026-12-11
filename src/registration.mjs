@@ -6,7 +6,7 @@ import { UUID, absolutePath } from './context.mjs';
 // This path deliberately does not read /proc: the hook may run in a PID namespace.
 export function submitRegistration(store, team, who, kind, launchId, input, env = process.env) {
   name(team); name(who);
-  if (!UUID.test(launchId || '') || !UUID.test(input.session_id || '')) throw Error('invalid launch/session UUID');
+  if (!UUID.test(launchId || '') || typeof input.session_id !== 'string' || !UUID.test(input.session_id)) throw Error('invalid launch/session UUID');
   if (input.hook_event_name && input.hook_event_name !== 'SessionStart') throw Error('expected SessionStart');
   const payload = { session: input.session_id, project: absolutePath(input.cwd) };
   if (kind === 'claude-code') {
