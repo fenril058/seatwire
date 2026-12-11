@@ -33,7 +33,7 @@ State is kept in `$XDG_STATE_HOME/seatwire`, by default `~/.local/state/seatwire
 The process umask is 077.
 The directory must be a private directory owned by the user, and the database and its WAL and shared-memory files must be private regular files owned by the user.
 The threat model trusts other processes running as the same Unix user; team and agent names and launch IDs are not access control.
-When the state directory cannot be created, or SQLite cannot open the database for writing, the error names it and says how to grant access; seatwire never changes sandbox settings.
+When creating a missing state directory fails, or SQLite refuses to open the database with a permission, read-only or cannot-open error, the error names the path and says how to grant access; seatwire never changes sandbox settings.
 
 The database `messages.sqlite3` uses WAL, `synchronous=FULL`, a five-second busy timeout and `BEGIN IMMEDIATE` transactions.
 
@@ -109,7 +109,7 @@ A SessionStart hook without a launch ID registers the session directly.
 Its target uses the nearest ancestor process named `codex` or `claude`, found within twenty parents, and the canonical form of the input cwd, or of the hook's own cwd without one, as the project; a path that does not resolve is kept as given.
 A Codex target takes its home from `CODEX_HOME`, by default `~/.codex`, which must be an absolute path.
 A Claude Code target takes the socket from `CLAUDE_CODE_MESSAGING_SOCKET`, which must be a socket owned by the user, and the token from `CLAUDE_CODE_MESSAGING_TOKEN`.
-Paths from hook input and the environment must be absolute and free of control characters; the socket variable may carry a `uds:` prefix, and a nonempty token may contain only letters, digits, `.`, `_` and `-`.
+Paths from hook input and the environment must be absolute and free of the control characters U+0000 to U+001F; the socket variable may carry a `uds:` prefix, and a nonempty token may contain only letters, digits, `.`, `_` and `-`.
 `actas` builds the same target from the environment and registers it under `--name`, SEATWIRE_NAME or the automatic name, without the team selection and source rules below.
 
 The team of a new registration comes from the worktree of the input cwd ([ADR 0013](docs/adr/0013-select-ordinary-session-team-by-worktree.md)).
@@ -139,7 +139,7 @@ Settings and the root are observed before the writer transaction, and the sessio
 
 In an unconfigured worktree, steps 2 and 5 do not apply, so SessionStart input without a source is accepted.
 Without a source, a resume of a session UUID that has neither a binding nor a target cannot be told from a new session, so it may register under the default team.
-The target's project is the input cwd regardless of the worktree root, and `peers` compares it with the caller's own cwd (section 6).
+The target's project comes from the cwd as described above, regardless of the worktree root, and `peers` compares it with the caller's own cwd (section 6).
 
 ### Project-team settings
 
@@ -148,7 +148,7 @@ It must be a regular file owned by the user, not writable by group or others, at
 The object has no other top-level keys, each key of `projects` must be an absolute path that resolves, each team must be a valid team name, and keys that resolve to the same canonical path are refused.
 A missing file, or an empty `projects` object, means no worktree is configured, and Git is not run.
 Any other invalid or unreadable settings stop ordinary registration in every directory, and the error names the settings file.
-A relative `XDG_CONFIG_HOME` stops it in the same way, and `doctor` then reports no settings file.
+A relative `XDG_CONFIG_HOME` stops it in the same way, and `doctor` then reports `settings: null` with the state `invalid`.
 A configured root that no longer resolves also stops ordinary registration in every directory, and the error names the entry ([ADR 0011](docs/adr/0011-missing-project-root-refuses-registration.md)).
 
 The worktree root is `git rev-parse --show-toplevel` run in the canonical input cwd.
@@ -204,7 +204,7 @@ The server stores the launch ID in its global `@seatwire-launch` option.
 
 | Phase | Entered when | Left when |
 | --- | --- | --- |
-| `launching` | The reservation commits | tmux starts and the server and agent are recorded, or starting fails |
+| `launching` | The reservation commits | tmux starts and the server and agent are recorded, or a start failure removes the record or moves it to `failed`, with the exception below |
 | `running` | The server and agent processes are recorded | Despawn removes the record |
 | `failed` | Starting failed and the tmux server could not be confirmed gone | Despawn removes the record |
 
@@ -236,7 +236,9 @@ A request whose session UUID differs from `mailboxSession`, from this launch's t
 Revocation sets `registrationRevoked`, clears the target and its retry state, deletes the pending request and starts a new generation, and commits before the hook reports the error.
 A revoked launch accepts no request, whatever session UUID or source it reports.
 Notification returns only when a target is registered for the mailbox again.
-For a managed session, the old launch is stopped with `despawn`, its agent is confirmed to have exited, since a forced despawn can return `forced stop requested; agent still exiting`, and a new launch under the same team and name runs `spawn --resume` of the original session UUID; its request is validated like any other.
+For a managed session, the user stops the old launch with `despawn`, confirms that its agent has exited, and starts a new launch under the same team and name with `spawn --resume` of the original session UUID.
+seatwire does not check that exit once the launch record and target are gone, and a forced despawn can remove the record while returning `forced stop requested; agent still exiting`.
+The new launch registers whichever session UUID its first request reports, validated like any other.
 `actas` and an ordinary SessionStart are ordinary registration and do not check the revocation.
 A repeated SessionStart for a launch that already has its target changes nothing.
 
@@ -269,7 +271,8 @@ The registration detail splits `pending` into `request-not-received`, `session-o
    A recorded server that has exited removes the record as `already stopped`.
    Without a recorded server, a missing socket removes the record only when the starter has exited.
    An unobservable server, or an unobservable starter or socket where these checks need it, is refused and the record is retained.
-   Before any tmux command, the server must still match the recorded socket identity, launch ID and, when recorded, server PID and witness.
+   Before the interrupt or kill, despawn checks the server again: its socket identity and server PID and witness when recorded, and its launch ID.
+   The interrupt or kill then runs on a separate tmux connection, without the in-server check of the path above.
 4. Normal despawn sends an interrupt to the pane and keeps the record.
    `--force` kills the tmux session, removes the record if it is unchanged, and waits up to ten seconds for the agent to exit.
 
@@ -295,12 +298,12 @@ It states that reading or replying does not mark messages read, and it never con
 A completion is written only when the generation and lease are unchanged.
 Success moves the cursor to the newest unread message ID of the claim and clears the failures, error and retry time.
 Failure records the error, counts it and sets the retry time to `min(60 s, 1 s × 2^min(n, 6))` from now, where n is the number of consecutive failures before this one.
-If writing a success fails, the same claim is completed as a failure with that error.
+If writing a success fails, seatwire tries to complete the same claim as a failure with that error, so a successful transport can be counted as a failure.
 A new target, a cleared target and `retry` start a new generation, so completions of earlier claims are ignored.
 `retry NAME` requires a target, refuses while a lease is live, and resets the cursor, retry state and error without touching messages or receipts.
 
 The daemon treats SQLITE_BUSY that outlasts the busy timeout as transient: it warns once per episode, retries on the next iteration and reports when the lock is released.
-A completion that fails this way leaves the attempt unrecorded, so a successful notification may repeat.
+When both completion writes fail this way, the attempt stays unrecorded, so a successful notification may repeat.
 Transport and validation failures are recorded as described above and do not end the loop.
 Any other error that escapes an iteration ends the process, including SQLITE_LOCKED, a conflict within one connection that waiting does not resolve.
 So do a lock timeout while opening the store at startup and, under `daemon --once`, SQLITE_BUSY.
@@ -351,7 +354,7 @@ The worker claims eligible mailboxes regardless of them and checks liveness itse
 Availability is reported separately from the mailbox and from the liveness check that delivery uses.
 
 `peers` lists a team's mailboxes by name with their project, kind, error and availability, never transport credentials.
-Without `--all`, it keeps only mailboxes whose availability is not `false` and whose project has the same canonical directory as the caller's cwd, a comparison that runs neither Git nor a shell.
+Without `--all`, it keeps only mailboxes whose availability is not `false` and whose project and the caller's cwd have the same real path, or the same resolved path when one cannot be resolved, a comparison that runs neither Git nor a shell.
 
 ### Messages
 
@@ -364,7 +367,7 @@ It ignores IDs of other mailboxes, unknown IDs, repeated IDs and messages alread
 ## 7. Process observation and name ownership
 
 A process witness is `BOOT_ID:PID:START_TIME`, where the start time is field 22 of `/proc/PID/stat`.
-Every liveness decision, except the comparison for records without a PID namespace described below, starts from one observation of a recorded process, evaluated in this order:
+Every liveness decision, except the comparison for records without a PID namespace described below and the availability of a target in another PID namespace (section 6), starts from one observation of a recorded process, evaluated in this order:
 
 | Result | Reason | Condition |
 | --- | --- | --- |
@@ -387,7 +390,7 @@ The boot ID is compared before the PID namespace, so a previous-boot witness pro
 | --- | --- | --- | --- |
 | Ownership changes | The owner keeps the name | The change proceeds under the other rules | Refused, except an identical target |
 | Delivery, managed launch checks, command identity without a UUID | Alive | Not alive | Not alive |
-| `online` | `true` or `null` (section 6) | `false` | `null`, except `false` for an invalid record |
+| `online` | `true` or `null` (section 6) | `false`, but `null` for a target in another PID namespace | `null`, except `false` for an invalid record |
 | Worker diagnostics | `online: true` | `online: false` | `online: null` |
 
 A record without a PID namespace, such as one written before namespaces were recorded or by a process that could not read its own namespace, is alive for delivery, display and launch checks when its witness matches in the observer's namespace, so delivery to it continues until the session registers again.
@@ -413,7 +416,8 @@ A target without a PID namespace, or with a malformed witness, cannot be release
 Running the hook again does not refresh such a target, and a forced despawn does not refresh it or delete its target, unread messages or receipts.
 A launch record that cannot be verified is not removed when its server is stopped from outside within the same boot, so a spawn of the same name stays refused.
 No command force-releases such records.
-They are rechecked from the normal host context, and a record whose ownership still cannot be proven needs an individual review with its own approval.
+seatwire has no review or approval operation, and such a record stays in place.
+Retrying the operation from the normal host context may observe the owner; a record that still cannot be verified is left to an individual review outside seatwire, which needs its own approval.
 
 Clear, fork, Claude Code supersession and managed revocation are separate rules and are not triggered by an observation failure.
 
