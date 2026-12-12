@@ -103,6 +103,19 @@ test('host validates a managed hook without relying on hook process ancestry', a
  assert.throws(()=>submitRegistration(s,'test','codex','codex',r.launchId,input,{}),/stale/);
 });
 
+test('a managed hook refuses a session_id that is not a string', async t => {
+ const {submitRegistration}=await import('../src/registration.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const dir=mkdtempSync(join(tmpdir(),'sw-managed-type-'));const s=new Store(join(dir,'seatwire'));
+ t.after(()=>{s.close();rmSync(dir,{recursive:true,force:true});});
+ const id=randomUUID();
+ s.reserveLaunch('test','codex','codex',{id,kind:'codex',phase:'launching',project:process.cwd(),home:join(dir,'codex-home'),created:Date.now()});
+ // JSON hook input can hold an array whose only element is a UUID; String() of it would pass the pattern.
+ assert.throws(()=>submitRegistration(s,'test','codex','codex',id,{session_id:[randomUUID()],cwd:process.cwd()},{}),/invalid launch\/session UUID/);
+ assert.equal(s.db.prepare('SELECT count(*) AS n FROM pending_registrations').get().n,0);
+ assert.equal(Object.hasOwn(s.launchRecord('test','codex'),'mailboxSession'),false);
+});
+
 test('a managed resume cannot move a session bound to a revoked launch to another name', async t => {
  const {submitRegistration,reconcileRegistrations,waitReady}=await import('../src/registration.mjs');
  const {randomUUID}=await import('node:crypto');
