@@ -1,5 +1,45 @@
 # Validation record
 
+This record keeps what each change verified, in date order, and how the checks run now.
+The current behavior is specified in [ARCHITECTURE.md](../ARCHITECTURE.md), and the reasons for decisions are in the [architecture decision records](adr/).
+
+## Running the checks
+
+This section describes the checks as they run now; the dated sections record what each change verified at the time.
+
+`node --test tests/*.test.mjs` runs the Node tests with isolated state directories.
+They use stand-in executables for Codex, its queue command and Claude Code, and Unix socket servers in place of the Claude Code messaging socket.
+Where the behavior depends on them, they use real tmux servers, SQLite databases and processes.
+They never start a real agent or use model credentials.
+
+`nix flake check` builds the package, whose check phase runs the Node tests on Node.js 26.
+The `node24` check runs them again on Node.js 24, and three checks build Home Manager configurations: the default one, one with `codexHooksFile` and one with `claudePlugin`.
+`bash tests/home-manager.sh` first checks that conflicting Codex hook owners fail evaluation.
+It then activates the module twice in a temporary HOME, disables it while keeping the database, re-enables it, and installs and removes the Claude Code plugin.
+For `codexHooksFile`, it checks that an existing unmanaged hooks file stops activation, that exactly one SessionStart command is installed, that a package update changes it, and that disabling removes it while Codex's runtime config and credentials stay.
+`bash tests/home-manager-systemd.sh` needs a running systemd user manager and checks that disabling Home Manager stops a running worker while the database and a managed agent survive.
+
+GitHub Actions runs all three on Ubuntu 24.04 for every push and pull request.
+No check grants hook trust or runs a live agent; live-agent runs are recorded in the dated sections.
+
+## Upstream sources inspected
+
+agmsg commit `7082fc03f3a6e3f8d5375bb07bec6b39a674a79b` was inspected for the initial implementation.
+It separates queue I/O from its channel state machines, which depend on install.db, role-session files, bridge state and operation generations.
+Its SessionStart scripts capture the profile and thread or the socket and token and refresh resumed sessions, and its spawn implementation depends on placement drivers, actas locks and installation state.
+As noted on 2026-11-01, its Codex SessionStart adapter separates hook identity from the sandboxed tool-shell identity and avoids assigning one shared daemon PID to an arbitrary seat when several candidates exist.
+On 2026-11-02, agmsg `318b082b86508dbbc422fe709b46cac2fc99e25c` was checked and the two vendored I/O modules were unchanged.
+Its per-turn Stop and PostToolUse inbox hooks deliver without its daemon; seatwire did not adopt them then.
+
+cclens commit `14c611720a98a4fbec2b576fe878175031ef651d` uses crane, rust-overlay and bundled rusqlite, and separates its core, adapters and SQLite store, with inline Rust unit tests.
+That commit defaults the CLI to a relative `cclens.db` while its plugin instructions select the XDG cache, and it creates the schema with additive column handling rather than a versioned migration contract for persistent messages.
+A later local checkout at `39cadc2d22522c09a99010659155393361780695`, also inspected for the initial implementation, uses XDG state, private permissions, transactional additive schema reconciliation and rejection of newer user_version values.
+seatwire took its separation of responsibilities but keeps durable state and strict schema versioning.
+
+The agents' internal notification interfaces depend on their versions.
+Local probes for the initial implementation found Codex CLI 0.165.0 with `queue` and Claude Code 2.1.312, and upstream reports Claude Code socket support from 2.1.302.
+The official Codex plugin documentation requires trust review for unmanaged hooks: https://developers.openai.com/plugins/build/plugins.
+
 ## Environment
 
 The current test host is Ubuntu 24.04.5 LTS on WSL2, with kernel `6.18.54.1-microsoft-standard-WSL2`.
@@ -9,7 +49,7 @@ Nix inputs are pinned in flake.lock.
 The ordinary-session revision tests ran on x86_64-linux under WSL2.
 Aarch64-linux and native Windows have not been exercised.
 
-## Automated evidence
+## Initial automated evidence (2026-10-30)
 
 The initial implementation passed 12 tests; the managed-registration revision passes 19 tests.
 Coverage includes offline round trips, explicit read receipts, namespace isolation, 12 concurrent CLI writers, private permissions, symlink rejection, future-schema refusal, live-owner conflicts, lease recovery and generation fencing.
@@ -98,7 +138,7 @@ Previously approved trust decisions were not removed or broadened during cleanup
 
 Never count transport write success or fixture tests as a completed live-agent round trip.
 
-## Remaining limitations
+## Remaining limitations (2026-10-30)
 
 Claude socket wire format and Codex queue output are version-dependent internal contracts inherited from the pinned agmsg adapters.
 There is no automatic fallback to terminal prompt injection.
@@ -439,6 +479,47 @@ Not verified in this revision:
 - Whether one Codex review stays valid across a seatwire update; a changed store path is expected to need a new review.
 - The systemd service delivering to real agents; these runs invoked `daemon --once` by hand.
 
+## Managed conversation switching (#7, 2026-11-07)
+
+Before the change, regressions reproduced a first pending request that remained after a second session UUID was refused, and restoration of the target by a replayed old SessionStart, including one that claimed source=resume.
+Tests cover revocation before and after request validation reads the request, with a second database connection revoking the launch before Store.register starts its transaction.
+They assert that no target exists, the pending request is gone, the revocation persists, unread IDs and acknowledgement history are unchanged, generation and lease fence stale completions, invalid input changes nothing and a duplicate SessionStart keeps progress.
+An isolated tmux server and a substitute Claude Code executable exercised an explicit stop, a new managed launch, refusal of an invalid process witness and recovery of the original mailbox.
+Live Claude Code clear and resume, real notification acceptance, durability across power loss and a real systemd lifecycle were not tested.
+
+## Notification status (#8, 2026-11-07)
+
+The new regression failed before the change because status had no notification object.
+After the change, tests covered accepted-only unread messages, a mix of accepted and new unread messages, claim, failure, ack, unknown availability, an offline target and a missing target, with isolated fixtures on the host.
+All 39 Node tests passed on the host; before the change, the baseline timed out after 45 seconds in the sandbox and passed all 37 tests on the host.
+Live transport acceptance, model consumption, hook trust and real worker status were not verified.
+
+## Codex hooks file (#9, 2026-11-07)
+
+The isolated Home Manager test passed activation, repeated application, collision protection, rejection of duplicate installers, a package path update and disable.
+It checks that exactly one SessionStart command is present, that the update changes the command, and that runtime config, credential fixtures and the seatwire database survive disable.
+The test sets systemd.user.startServices=false and uses a temporary HOME and runtime directory.
+Its first iteration failed because the derivation's homeDirectory and the activation HOME differed; the fixture was corrected before the successful complete run.
+Live Codex hook loading and trust, and notification acceptance, were not exercised, and no real Home Manager switch or systemd service operation was performed.
+
+The conflict regression uses the Home Manager revision `095fef2f265c3c0da4fe315efba8f8a04495ab34` pinned in flake.lock.
+Its modules/programs/codex/options.nix and default.nix define attribute-set hooks as a generated JSON source, literal files and directories as file sources, and string paths as normalized recursive directory sources.
+Before the assertion was added, all five conflicting forms evaluated successfully and could shadow the seatwire definition.
+The regression requires evaluation to fail with the ownership error for every form and keeps the empty and disabled controls passing.
+It runs before the isolated activation test.
+
+The source and trust semantics were checked against the official [Codex Hooks](https://learn.chatgpt.com/docs/hooks) documentation on 2026-11-06.
+The config-home-manager repository was not changed; adopting the option there was left to a separate change that resolves its existing unmanaged hooks.json and keeps Codex's dynamic config and trust.
+
+## tmux interrupt fixture (#10, 2026-11-07)
+
+The tmux interrupt test waited for a marker file to exist, then immediately asserted its contents.
+A Nix package check observed an empty marker instead of `yes`, while an unchanged rerun passed, because a file can become visible before its write completes.
+The fixture now separates creation and completion with a short delay, and the polling loop waits for the expected contents within the existing one-second bound.
+The final assertion remains exactly `yes`, so an empty or missing result still fails.
+With the delayed fixture and the old polling predicate, the test failed on empty contents.
+After the predicate changed, all 37 host Node tests passed with isolated state and substitute executables; no production behavior or test selection changed.
+
 ## Worker diagnostics revision (2026-11-15)
 
 The three primary CLI regressions were run against ada057efbb7bec285a6b8533fecfd6a6e0170f80 in a temporary checkout.
@@ -470,6 +551,58 @@ This proves the tested namespace boundary, not every agent sandbox configuration
 No production database, worker, Home Manager generation, hook trust or real agent session was operated on.
 The temporary compatibility state and test daemons were cleaned up.
 No heartbeat record garbage collection or Issue 6 socket deletion was introduced.
+
+## Project team selection (#15, 2026-11-18)
+
+The synthetic hook regression runs Node in one worktree, gives the hook a cwd in another, and checks that the root of the input cwd selects the team.
+This is not a run of real agents across several worktrees.
+In the Codex 0.169.0 source, the SessionStart source is selected in [session.rs](https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/core/src/session/session.rs#L2215-L2226), and the cwd is built from the turn context in [hook_runtime.rs](https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/core/src/hook_runtime.rs#L152-L159).
+Claude Code's source values were observed earlier ([Claude session UUID](#claude-session-uuid)).
+
+The tests used isolated state and Node stand-ins, and did not run a Home Manager switch, change existing hooks or restart services.
+Home Manager application, hook trust review and a live end-to-end run with real agents were left to later approved steps and had not been done when the change merged.
+For such a run, the user-level settings map only a dedicated worktree, and the team, session UUID, state, hook target and actual registration are checked before sending.
+
+## Live collaboration with project team selection (2026-11-19)
+
+After #15 merged, its package was applied with Home Manager on the test host.
+Codex's `/hooks` listed the single seatwire SessionStart hook as trusted, and Claude Code loaded the SessionStart hook of the seatwire plugin; no trust was granted automatically.
+A Codex session and a Claude Code session, started normally rather than through spawn in one worktree configured in `projects.json`, each registered a new session UUID under the configured team and found the other with `peers`.
+Claude Code sent a review request, Codex replied with `reply`, and Claude Code replied to confirm the change it adopted.
+For each of the three messages, storage, the native notification, the receiving model's own `inbox` result, its handling of the text and its explicit `ack` were checked separately, and each reply named the messages it answered.
+Each notification arrived within about 1.1 seconds of the send, and each receiving model's `inbox` result within about 6.3 seconds; the notifications did not contain the message text.
+Nobody prompted or relayed between the agents after the start.
+
+Registrations and messages that existed before the run kept every column, and the identities of processes that existed before the run did not change.
+The worker, hooks, `projects.json`, credentials and the monitored agent settings were unchanged.
+`~/.claude.json` changed, but its monitored trust, allowed-tools and MCP settings did not; its other changes were not assessed.
+
+A first attempt on 2026-11-18 showed notifications arriving but not each model reading its own inbox and acknowledging, so it is not counted as a success.
+This was one short conversation between new sessions in a dedicated worktree.
+Long conversations, many candidates, concurrent requests, real resume, clear, compact or fork in a configured worktree, several worktrees at once and recovery after a notification failure were not exercised.
+
+## Name ownership protection (#16, 2026-11-26)
+
+An isolated reproduction at 8f973d2 kept an old Node process alive and denied observation of only its procfs entry.
+The CLI then took the owner offline, the hook branch overwrote the name, the managed start guard let a launch through, and despawn deleted the launch row; messages and acknowledgement history were kept.
+No real agent or production database was used.
+
+The regression for denied observation uses a live non-agent Node process as the owner and denies only a new fixture Node, through the Node permission model, from reading the owner's procfs entry.
+In the same PID namespace the fixture gets ERR_ACCESS_DENIED, and although the earlier liveness check returns false, the ownership change is refused.
+After the refusal, every column of agents, launches, pending requests and messages, including read_at and notification progress, is compared with its value before.
+
+Tests that used the witness `expired` for an exited owner now use the real PID, witness and namespace of a normally exited non-agent process.
+The expectations for keeping team and name on resume and compact, generation fencing of notifications and recovery of managed reservations are unchanged, and positive cases for live owners and metadata updates gained the real namespace.
+The display fixture for another namespace sets the observation condition directly in an isolated database instead of changing a live owner's namespace through the registration API.
+Existing assertions for display, notification and ack were not weakened, and the test that protects a malformed witness as unobservable is kept.
+The legacy record format was tested with interrupt and force, including refusal of missing information, a replaced real socket, PID and witness mismatches and a launch ID swapped just before the operation.
+Failed records were tested separately for a live starter, a confirmed exit, a missing namespace and denied observation.
+Previous-boot cases use a synthetic boot ID and cover the observer's value, a resume with the same session UUID, the managed start guard, cleanup in each phase, and keeping a reused socket and other rows.
+Refusals for the same boot, an unobservable boot and malformed or mixed process information are kept, and the host was not rebooted for these tests.
+
+An independent review found that comparing the PID namespace before the boot kept protecting records whose processes had exited before a reboot, so the boot comparison now comes first.
+The Node suite and the x86_64-linux Nix checks, including Node.js 24 and 26 and the Home Manager configurations, passed; aarch64-linux and the production rollout were not verified.
+Rebuilding the package in isolated CI exposed a race in an existing fixture that read a marker file between its creation and its write; it was reproduced by holding the file empty on purpose, and the fixture now waits for the expected contents within the same bound.
 
 ## Session bindings revision (2026-12-07)
 

@@ -184,7 +184,7 @@ doctorは自身の環境の `XDG_CONFIG_HOME` で設定ファイルを選ぶた�
 
 共有Codex app-serverへのclient環境の伝播を保証する機能ではありません。
 User Hookを追加せず、更新時のstore pathとtrustは通常どおり手動レビューしてください。
-設計と保証範囲は [project team selection](docs/PROJECT_TEAMS.md) を参照してください。
+仕様は [ARCHITECTURE.md の通常の登録](ARCHITECTURE.md#ordinary-registration) と [project-team settings](ARCHITECTURE.md#project-team-settings)、判断の理由は [ADR 0013](docs/adr/0013-select-ordinary-session-team-by-worktree.md) を参照してください。
 
 ### メッセージの送受信
 
@@ -368,7 +368,7 @@ seatwire doctor
 同一bootでnamespace未記録の旧targetや、旧processの終了を確認できないresumeには制限があります。
 正常なwitnessのboot IDが現在と異なる場合は、namespaceの有無や一致によらず終了を確認し、正当なresumeを許可します。
 stateは単一Linuxホストと真正なkernelのboot IDを前提とし、別kernelや仮想化されたboot IDを持つ環境とのDB共有は対象外です。
-判定条件と既存テストの証明条件は[名前所有権保護](docs/OWNERSHIP.md)を参照してください。
+判定条件は[ARCHITECTURE.mdの所有権の変更](ARCHITECTURE.md#ownership-changes)、既存テストの証明条件は[検証記録](docs/VALIDATION.md#name-ownership-protection-16-2026-11-26)を参照してください。
 
 ## spawn / despawn
 
@@ -443,7 +443,7 @@ Claude から spawn した Codex に、親 Claude の通知用ソケットとト
 過去bootの終了を確認できない旧launchingやfailed、server終了後の旧記録、必須情報の欠落、socketやPIDの交換、proc観測拒否では、両操作を拒否して記録を保持します。
 情報不足の記録を強制解除するCLI経路はなく、外部でserverを止めても自動解除できません。
 また、同一bootの旧targetのnamespace欠落はHook再実行やmanaged停止では解消しないため、同名resumeは引き続き拒否される場合があります。
-online表示の互換性、操作できる条件と個別レビューが必要な条件は[所有権保護](docs/OWNERSHIP.md)を参照してください。
+操作できる条件は[ARCHITECTURE.mdのdespawn](ARCHITECTURE.md#despawn)を、online表示の互換性と個別レビューが必要な条件は[ARCHITECTURE.mdのプロセスの観測と名前の所有権](ARCHITECTURE.md#7-process-observation-and-name-ownership)を参照してください。
 管理下 launch で異なる session UUID を観測すると、初回 pending を含め、その launch の自動通知登録を失効させます。
 旧通知先と通知リース、再試行の状態、pending request を同じ transaction で無効化し、未読と ack 履歴は保持します。
 失効は DB の launch レコードに保存し、同じ launch 内では元 UUID の古い SessionStart も `source: resume` の入力も復旧に使いません。
@@ -455,7 +455,7 @@ online表示の互換性、操作できる条件と個別レビューが必要�
 固定名の mailbox を新 UUID に自動継承することはありません。
 失効前に claim を取得した worker の外部 I/O は、失効後に実行または完了する可能性があり、取り消せません。
 その worker の完了による DB 書き戻しは generation / lease fencing で拒否します。
-詳細は [会話切り替えの設計](docs/SESSION_SWITCH.md) を参照してください。
+仕様は [ARCHITECTURE.md の managed session の登録](ARCHITECTURE.md#registration-of-managed-sessions)、判断の理由は [ADR 0006](docs/adr/0006-revoke-managed-launch-on-session-change.md) を参照してください。
 
 ## 更新・無効化・データ
 
@@ -500,7 +500,7 @@ Windows ネイティブ実行は未検証です。
 
 ## 設計・出典・候補名
 
-[ARCHITECTURE.md](ARCHITECTURE.md) に言語選定と状態管理、[THIRD_PARTY.md](THIRD_PARTY.md) に再利用コードの出典を記録しています。
+[ARCHITECTURE.md](ARCHITECTURE.md) に現行の仕様、[docs/adr](docs/adr/) に判断とその理由、[THIRD_PARTY.md](THIRD_PARTY.md) に再利用コードの出典を記録しています。
 agmsg の通知 I/O 2 モジュールを MIT ライセンスとともに収録しています。
 
 候補名は `seatwire`、`peerwire`、`agwire`、`seatpost` です。
