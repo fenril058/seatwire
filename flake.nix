@@ -17,10 +17,11 @@
           doCheck = true;
           checkPhase = "node --test tests/*.test.mjs";
           installPhase = ''
-            mkdir -p $out/lib/seatwire $out/bin $out/share/seatwire
+            mkdir -p $out/lib/seatwire $out/bin $out/share/seatwire/vendor/agmsg
             cp -r src vendor $out/lib/seatwire/
             cp -r skills docs $out/share/seatwire/
             cp README.md ARCHITECTURE.md THIRD_PARTY.md LICENSE $out/share/seatwire/
+            cp vendor/agmsg/LICENSE $out/share/seatwire/vendor/agmsg/
             makeWrapper ${pkgs.nodejs_26}/bin/node $out/bin/seatwire \
               --add-flags $out/lib/seatwire/src/cli.mjs \
               --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.tmux pkgs.git ]}
