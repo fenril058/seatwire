@@ -174,12 +174,15 @@ Nix packageにはGitが含まれ、直接Nodeで使う場合もこの設定を�
 通知先を外しても、会話UUIDと受信箱の対応はDBの `session_bindings` に残り、そのUUIDの `resume` は元のチームと名前へ戻ります。
 **この対応を記録しない版で通知先を外した場合は、その対応を復元できず、設定のない従来経路が `default` へ登録する可能性は残ります。**
 この制約を避ける実験は専用worktreeを設定し、新規UUIDで行ってください。
-設定ファイルが不正・読取不能、またはGit rootを観測できない場合は、未設定と推測せず停止します。
-設定したrootが削除などで存在しなくなった場合も不正な設定として扱い、cwdにかかわらず通常起動の登録を停止します。
-このときのエラーは設定ファイルのパスと該当するrootを示し、エントリを直すか外すまで登録は回復しません。
+設定ファイルが不正・読取不能、またはGit rootを観測できない場合は、未設定と推測せず、新しい会話の登録を停止します。
+設定したrootが削除などで存在しなくなった場合も不正な設定として扱い、cwdにかかわらず通常起動の新しい会話の登録を停止します。
+このときのエラーは設定ファイルのパスと該当するrootを示し、エントリを直すか外すまで新しい会話の登録は回復しません。
+`session_bindings` に対応がある会話UUIDは、sourceが `startup / resume / clear / compact / fork` のいずれかなら、この間も元のチームと名前へ戻ります。
+設定済みworktreeかどうかが分からないため、sourceのない入力は対応があっても停止します。
+判断の理由は [ADR 0015](docs/adr/0015-unobservable-project-settings-refuse-only-new-sessions.md) を参照してください。
 worktreeを削除する前に、該当するエントリを外してください。
 `seatwire doctor` の `projects` で、設定ファイルの状態と各rootを解決できるかをGitを呼ばずに確認できます。
-`state` は `missing`（設定なし）、`ok`、`invalid`、`root-unavailable` のいずれかで、後の2つでは通常起動の登録が停止します。
+`state` は `missing`（設定なし）、`ok`、`invalid`、`root-unavailable` のいずれかで、後の2つでは通常起動の新しい会話の登録が停止します。
 doctorは自身の環境の `XDG_CONFIG_HOME` で設定ファイルを選ぶため、Hookの環境と異なる場合は結果も異なります。
 
 共有Codex app-serverへのclient環境の伝播を保証する機能ではありません。
@@ -204,6 +207,9 @@ seatwire ack 1
 終了を確認できた宛先は通常表示から除きます。
 `peers --all` は同じチームの別ディレクトリとオフラインの宛先も表示します。
 ディレクトリはシンボリックリンクを解決して比較し、Git worktree 間を自動で同一視しません。
+各行の `session` は通知先の会話 UUID で、通知先がなければ `null` です。
+`status` の各 agent 行も同じ `session` を表示します。
+名前を付けた managed agent を `spawn --resume` で再開するときは、この UUID を指定します。
 `whoami` で現在の名前を確認できます。
 送受信時は、環境変数のセッション ID（Codex は `CODEX_THREAD_ID`、Claude Code は `CLAUDE_CODE_SESSION_ID`）があれば、その ID で登録された受信箱だけを使います。
 環境変数がなければ、エージェント祖先から自分を特定します。
@@ -213,6 +219,8 @@ Claude の Bash から `codex exec` を起動した場合など、子が親の�
 この場合も `--team` と `--name` を明示してください。
 従来の `SEATWIRE_TEAM` と `SEATWIRE_NAME` による役割指定も使えます。
 ただし、会話 UUID が環境にある場合、`SEATWIRE_NAME` は指定チームの登録済み UUID と一致するときだけ使います。
+チームを指定しなければ、会話 UUID の対応（`session_bindings`）が同じ名前を指すときはそのチーム、それ以外は `default` を使います。
+設定済み worktree で SessionStart が project のチームに登録した名前は、`SEATWIRE_TEAM` がなくても使えます。
 複数の異なる UUID、名前と UUID の不一致、ホスト照合前の登録 pending では、継承された名前による受信箱の選択を拒否します。
 managed agent はホストの登録完了を待ってから送受信してください。
 明示的な `--name` は従来どおり指定した受信箱を選び、UUID がない環境の `SEATWIRE_NAME` はオフライン利用にも使えます。
@@ -379,7 +387,7 @@ seatwire --team demo spawn claude-code implementer
 seatwire --team demo spawn codex auditor --wait-ready --ready-timeout 30000
 seatwire --team demo despawn reviewer
 seatwire --team demo despawn reviewer --force
-# 正確な既存セッション UUID を指定して再開:
+# 正確な既存セッション UUID（peers --all や status の session）を指定して再開:
 seatwire --team demo spawn codex reviewer --resume SESSION_UUID
 ```
 
