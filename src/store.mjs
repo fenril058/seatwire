@@ -181,10 +181,13 @@ export class Store {
   // Resolve identity and bind under one writer lock, including legacy cross-team duplicates.
   registerSession(kind, target, {team, environmentTeam, who, source, project = {}} = {}) {
     return this.tx(()=>{
-      if(project.error) throw project.error;
-      const configured=project.team!==undefined;
-      if(configured && !['startup','resume','clear','compact','fork'].includes(source)) throw Error('configured worktree requires a recognized SessionStart source');
+      const recognized=['startup','resume','clear','compact','fork'].includes(source);
       const bound=this.sessionIdentity(target.session);
+      // Settings that cannot be observed leave unknown whether the worktree is configured, so only
+      // a bound session returns, with a source that a configured worktree accepts (ADR 0015).
+      if(project.error && !(bound && recognized)) throw project.error;
+      const configured=project.team!==undefined;
+      if(configured && !recognized) throw Error('configured worktree requires a recognized SessionStart source');
       const matches=bound ? [bound] : this.db.prepare("SELECT team,name,kind FROM agents WHERE json_extract(target,'$.session')=?").all(target.session);
       if(matches.length>1 || (matches.length===1 && matches[0].kind!==kind)) throw Error('ambiguous session identity across teams');
       if(matches.length) {
@@ -271,7 +274,8 @@ export class Store {
     return this.db.prepare('SELECT team,name,kind,target,error FROM agents WHERE team=? ORDER BY name').all(team)
       .map(({target,...row}) => {
         const t = target && JSON.parse(target);
-        return {...row, project:t?.project || null, online:t ? this.targetOnline(row.team,row.name,t) : false};
+        // Only the session UUID leaves the target: a Claude Code target also holds its messaging token.
+        return {...row, project:t?.project || null, session:t?.session ?? null, online:t ? this.targetOnline(row.team,row.name,t) : false};
       }).filter(row => all || (row.online !== false && row.project && projectPath(row.project) === projectPath(project)));
   }
   inbox(team, who, history=false) {
@@ -331,10 +335,10 @@ export class Store {
   }
   status() {
     return this.db.prepare('SELECT team,name,kind,target,error,notified,failures,retry_at,lease_until,(SELECT count(*) FROM messages m WHERE m.team=agents.team AND m.recipient=agents.name AND read_at IS NULL) AS unread,(SELECT count(*) FROM messages m WHERE m.team=agents.team AND m.recipient=agents.name AND read_at IS NULL AND id<=agents.notified) AS acceptedUnread FROM agents').all().map(({target,acceptedUnread,...r})=>{
-      const online=target?this.targetOnline(r.team,r.name,JSON.parse(target)):false;
+      const t=target && JSON.parse(target), online=t?this.targetOnline(r.team,r.name,t):false;
       const pendingUnread=r.unread-acceptedUnread;
       const state=!r.unread?'idle':!target?'no-target':online===false?'offline':!pendingUnread?'accepted-unacknowledged':r.lease_until>Date.now()?'in-flight':r.error?'failed':'pending';
-      return {...r,online,notification:{state,acceptedUnread,pendingUnread}};
+      return {...r,session:t?.session ?? null,online,notification:{state,acceptedUnread,pendingUnread}};
     });
   }
   close(){ this.db.close(); }

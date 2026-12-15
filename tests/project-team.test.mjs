@@ -229,17 +229,82 @@ test('a valid nested unconfigured repository does not inherit its enclosing work
   assert.equal(r.status,0,r.stderr);assert.equal(f.rows()[0].team,'default');
 });
 
-test('a missing configured root names its settings entry and refuses registration in every directory',t=>{
+test('a missing configured root names its settings entry and refuses new registrations in every directory',t=>{
   const f=fixture(t),gone=join(f.dir,'removed-worktree'),file=join(f.config,'seatwire/projects.json');
   mkdirSync(gone);f.map({[f.worktree]:'trial',[gone]:'other'});rmSync(gone,{recursive:true});
   const registered=randomUUID();f.store.register('original','reviewer','codex',{...f.target(registered),...exitedProcess(t)});
   const before=f.rows();
-  // The policy stays fail-closed; only the diagnosis changes. Unrelated, configured and resumed inputs are all refused.
-  for(const [session,source,cwd] of [[registered,'resume',f.repo],[randomUUID(),'startup',f.repo],[randomUUID(),'startup',f.worktree]]) {
+  // New sessions stay fail-closed, in unrelated and configured directories alike.
+  for(const [session,source,cwd] of [[randomUUID(),'startup',f.repo],[randomUUID(),'startup',f.worktree],[randomUUID(),'resume',f.repo]]) {
     const r=f.hook(session,{cwd,source});
     assert.equal(r.status,1);assert.deepEqual(f.rows(),before);
     assert.ok(r.stderr.includes(file),r.stderr);assert.ok(r.stderr.includes(gone),r.stderr);assert.match(r.stderr,/remove/);
   }
+});
+
+test('unobservable settings still return a bound session that reports a recognized source',t=>{
+  const f=fixture(t),gone=join(f.dir,'removed-worktree'),file=join(f.config,'seatwire/projects.json');
+  const [bound,cleared,duplicated]=[randomUUID(),randomUUID(),randomUUID()];
+  f.store.register('original','reviewer','codex',{...f.target(bound),...exitedProcess(t)});
+  f.store.register('original','cleared','codex',{...f.target(cleared),...exitedProcess(t)});
+  f.store.register('original','first','codex',{...f.target(duplicated),...exitedProcess(t)});
+  // An older binary can leave a UUID in several targets; its binding then selects nothing.
+  f.store.db.prepare("INSERT INTO agents SELECT 'other',name,kind,target,generation,notified,lease,lease_until,retry_at,failures,error FROM agents WHERE name='first'").run();
+  const session=name=>JSON.parse(f.rows().find(x=>x.team==='original' && x.name===name).target ?? 'null')?.session ?? null;
+  const refused=(id,options,error=file)=>{
+    const before=f.rows(),r=f.hook(id,options);
+    assert.equal(r.status,1);assert.ok(r.stderr.includes(error),r.stderr);assert.deepEqual(f.rows(),before);
+  };
+  for(const settings of ['root-unavailable','invalid']) {
+    if(settings==='root-unavailable') {mkdirSync(gone);f.map({[f.worktree]:'trial',[gone]:'other'});rmSync(gone,{recursive:true});}
+    else writeFileSync(file,'{',{mode:0o600});
+    // The settings cannot say whether a worktree is configured, so new sessions and a bound
+    // session without a source a configured worktree accepts are refused with the settings error.
+    refused(randomUUID(),{cwd:f.repo});
+    refused(randomUUID(),{cwd:f.worktree,source:'clear'});
+    refused(bound,{cwd:f.repo,input:{source:undefined}});
+    refused(bound,{cwd:f.worktree,source:'unknown'});
+    refused(duplicated,{cwd:f.repo,source:'resume'});
+    refused(bound,{cwd:f.repo,source:'resume',args:['--team','other']},'explicit identity conflicts');
+    f.store.db.prepare("UPDATE agents SET target=NULL WHERE name='cleared'").run();
+    for(const [id,name,source,cwd] of [[bound,'reviewer','resume',f.repo],[bound,'reviewer','compact',f.worktree],[cleared,'cleared','startup',f.worktree]]) {
+      const r=f.hook(id,{cwd,source});assert.equal(r.status,0,r.stderr);
+      assert.match(r.stdout,new RegExp(`seatwire: ${name}@original;`));assert.equal(session(name),id);
+    }
+    assert.ok(!f.rows().some(x=>x.name.startsWith('codex-')));
+  }
+});
+
+test('unobservable Git roots and cwds also return only bound sessions, under the ownership rules',t=>{
+  const f=fixture(t),bin=join(f.dir,'empty-bin'),[bound,owner,successor]=[randomUUID(),randomUUID(),randomUUID()];
+  mkdirSync(bin);f.map({[f.worktree]:'trial'});
+  f.store.register('original','reviewer','codex',{...f.target(bound),...exitedProcess(t)});
+  const refused=(id,options,error)=>{
+    const before=f.rows(),r=f.hook(id,options);
+    assert.equal(r.status,1);assert.match(r.stderr,error);assert.deepEqual(f.rows(),before);
+  };
+  // PATH without Git makes the worktree root unobservable; a missing cwd cannot be resolved.
+  const observations=[[{extraEnv:{PATH:bin}},/cannot observe Git worktree root/],[{cwd:join(f.dir,'missing')},/ENOENT/]];
+  for(const [options,error] of observations) {
+    refused(randomUUID(),{...options,source:'startup'},error);
+    refused(bound,{...options,input:{source:undefined}},error);
+    const r=f.hook(bound,{...options,source:'clear'});assert.equal(r.status,0,r.stderr);
+    assert.match(r.stdout,/seatwire: reviewer@original;/);
+  }
+  // A live successor keeps the name: the exception does not bypass ownership.
+  f.store.register('original','lead','codex',{...f.target(owner),...exitedProcess(t)});
+  f.store.register('original','lead','codex',f.target(successor));
+  writeFileSync(join(f.config,'seatwire/projects.json'),'{',{mode:0o600});
+  refused(owner,{cwd:f.repo,source:'resume'},/agent name owned by live session/);
+});
+
+test('an inherited SEATWIRE_NAME resolves in the configured team its SessionStart chose',t=>{
+  const f=fixture(t),session=randomUUID();f.map({[f.worktree]:'trial'});
+  const r=f.hook(session,{extraEnv:{SEATWIRE_NAME:'impl'}});assert.equal(r.status,0,r.stderr);
+  assert.deepEqual(f.rows().map(x=>[x.team,x.name]),[['trial','impl']]);
+  const whoami=spawnSync(process.execPath,[cli,'whoami'],{cwd:f.worktree,encoding:'utf8',timeout:10000,env:{...process.env,
+    XDG_STATE_HOME:f.state,XDG_CONFIG_HOME:f.config,SEATWIRE_TEAM:'',SEATWIRE_NAME:'impl',SEATWIRE_LAUNCH_ID:'',CODEX_THREAD_ID:session,CLAUDE_SESSION_ID:'',CLAUDE_CODE_SESSION_ID:''}});
+  assert.equal(whoami.status,0,whoami.stderr);assert.deepEqual(JSON.parse(whoami.stdout),{team:'trial',name:'impl'});
 });
 
 test('doctor reports project-team settings and root availability without Git or mailbox changes',t=>{

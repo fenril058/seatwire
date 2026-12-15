@@ -48,6 +48,37 @@ test('discovery filters projects and dead peers without exposing transport crede
   assert.ok(!JSON.stringify(peers).includes('secret'));
   assert.equal(store.peers('default',process.cwd(),true).length,3);
 });
+test('peers and status show the session UUID of each target and null without one',t=>{
+  const {store,session,target}=fixture(t);
+  const claude=randomUUID(),transport={socket:'/run/fixture-messaging.sock',socketWitness:'fixture-socket-identity',token:'fixture-secret-token',transcript:'/fixture/private-transcript.jsonl'};
+  store.register('default','reviewer','codex',target);
+  store.register('default','implementer','claude-code',{...target,session:claude,...transport});
+  store.register('default','offline','codex');
+  const cleared=randomUUID();store.register('default','cleared','codex',{...target,session:cleared});
+  store.db.prepare("UPDATE agents SET target=NULL WHERE name='cleared'").run();
+  const sessions=rows=>Object.fromEntries(rows.map(row=>[row.name,row.session]));
+  // spawn --resume needs the UUID of a named mailbox; the binding of a cleared target is not shown.
+  const expected={cleared:null,implementer:claude,offline:null,reviewer:session};
+  assert.deepEqual(sessions(store.peers('default',process.cwd(),true)),expected);
+  assert.deepEqual(sessions(store.status()),expected);
+  const shown=JSON.stringify([store.peers('default',process.cwd(),true),store.status()]);
+  for (const value of Object.values(transport)) assert.ok(!shown.includes(value),value);
+});
+test('an inherited SEATWIRE_NAME without a team takes the team its session is bound to',t=>{
+  const {store,session,target}=fixture(t);
+  // SessionStart in a configured worktree registers SEATWIRE_NAME under that worktree's team.
+  store.register('trial','impl','codex',target);
+  store.register('default','impl','codex',{...target,session:randomUUID()});
+  const env={SEATWIRE_NAME:'impl',CODEX_THREAD_ID:session};
+  assert.deepEqual(currentIdentity(store,{env}),{team:'trial',name:'impl'});
+  assert.equal(currentIdentity(store,{env,required:false}).team,'trial');
+  store.db.prepare("UPDATE agents SET target=NULL WHERE team='trial'").run();
+  assert.deepEqual(currentIdentity(store,{env}),{team:'trial',name:'impl'});
+  // A selected team still wins, a binding to another name selects nothing, and no UUID keeps default.
+  assert.throws(()=>currentIdentity(store,{team:'default',env}),/does not match/);
+  assert.throws(()=>currentIdentity(store,{env:{...env,SEATWIRE_NAME:'other'}}),/not registered/);
+  assert.deepEqual(currentIdentity(store,{env:{SEATWIRE_NAME:'impl'}}),{team:'default',name:'impl'});
+});
 test('CLI discovers its identity, replies to sender, and leaves acknowledgement explicit',t=>{
   const {store,dir,target,session}=fixture(t);
   store.register('default','receiver','codex',target);

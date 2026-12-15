@@ -1,6 +1,6 @@
 # A configured project root that no longer resolves refuses ordinary registration
 
-Status: accepted.
+Status: superseded by [ADR 0015](0015-unobservable-project-settings-refuse-only-new-sessions.md).
 Decided in PR #15 (commit 8f973d2, 2026-11-18) and kept, with its reason recorded, in PR #17 (commit 875ea01, 2026-12-06); recorded on 2026-12-08.
 
 `projects.json` maps Git worktree roots to teams for ordinary SessionStart registration.

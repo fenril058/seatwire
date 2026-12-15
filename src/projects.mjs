@@ -16,7 +16,7 @@ function settingsFile(env) {
   return join(base,'seatwire/projects.json');
 }
 // User-owned data only: never load a repository's executable configuration.
-// Opening and validation errors name the settings file, because they stop registration in every directory.
+// Opening and validation errors name the settings file, because they stop new registrations in every directory.
 function readSettings(file) {
   let fd;
   try { fd=openSync(file,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
@@ -44,7 +44,7 @@ function configuredProjects(file, entries) {
     try { root=realpathSync(path); }
     catch(e) {
       throw Object.assign(Error(`configured project root ${JSON.stringify(path)} in ${file} is unavailable (${e.code || 'error'}); `
-        +'ordinary SessionStart registration is refused in every directory until the entry is corrected or removed',{cause:e}),{rootUnavailable:true});
+        +'ordinary SessionStart registration of new sessions is refused in every directory until the entry is corrected or removed',{cause:e}),{rootUnavailable:true});
     }
     if(typeof team!=='string') throw Error(`project team must be a string in ${file}`);
     try { name(team); } catch { throw Error(`invalid project team name in ${file}`); }

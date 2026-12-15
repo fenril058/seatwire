@@ -115,7 +115,9 @@ Paths from hook input and the environment must be absolute and free of the contr
 The team of a new registration comes from the worktree of the input cwd ([ADR 0013](docs/adr/0013-select-ordinary-session-team-by-worktree.md)).
 Settings and the root are observed before the writer transaction, and the session UUID is matched and registered in one transaction:
 
-1. A settings or Git observation error refuses the registration.
+1. An error observing the settings, the input cwd or the Git worktree root (see Project-team settings) refuses the registration, unless the session UUID's binding selects a mailbox (section 3) and the SessionStart source is startup, resume, clear, compact or fork ([ADR 0015](docs/adr/0015-unobservable-project-settings-refuse-only-new-sessions.md)).
+   Such a session continues at step 3 and keeps its identity under step 4.
+   Whether its worktree is configured is unknown, so the source is required as in a configured worktree.
 2. In a configured worktree, the SessionStart source must be startup, resume, clear, compact or fork.
 3. The session UUID is looked up in the bindings, then in the targets across all teams.
    Several matches, or a match of another agent kind, are refused.
@@ -147,15 +149,16 @@ The settings file is `$XDG_CONFIG_HOME/seatwire/projects.json`, by default `~/.c
 It must be a regular file owned by the user, not writable by group or others, at most 64 KiB, and not a symlink.
 The object has no other top-level keys, each key of `projects` must be an absolute path that resolves, each team must be a valid team name, and keys that resolve to the same canonical path are refused.
 A missing file, or an empty `projects` object, means no worktree is configured, and Git is not run.
-Any other invalid or unreadable settings stop ordinary registration in every directory, and the error names the settings file.
+Any other invalid or unreadable settings stop the ordinary registration of new sessions in every directory, and the error names the settings file.
 A relative `XDG_CONFIG_HOME` stops it in the same way, and `doctor` then reports `settings: null` with the state `invalid`.
-A configured root that no longer resolves also stops ordinary registration in every directory, and the error names the entry ([ADR 0011](docs/adr/0011-missing-project-root-refuses-registration.md)).
+A configured root that no longer resolves is invalid settings too, and the error also names the entry.
+Bound sessions still return to their mailboxes under step 1 of ordinary registration ([ADR 0015](docs/adr/0015-unobservable-project-settings-refuse-only-new-sessions.md)).
 
 The worktree root is `git rev-parse --show-toplevel` run in the canonical input cwd.
-While any worktree is configured, hook input without a cwd, or with one that does not resolve, refuses the registration.
+While any worktree is configured, hook input without a cwd, or with one that does not resolve, is an observation error under step 1 of ordinary registration.
 Git runs without inherited `GIT_*` variables, without system and global configuration and without fsmonitor, with a two-second timeout and 64 KiB of output.
 A directory that Git reports as outside any repository and that is not under a configured root is unconfigured.
-Any other Git failure, or a worktree root outside the configured root that encloses the cwd, refuses the registration.
+Any other Git failure, or a worktree root outside the configured root that encloses the cwd, is such an error too.
 A team is selected only by an exact match of the worktree root, so one worktree can be configured without its siblings and a nested repository does not inherit its parent's team.
 seatwire never writes the settings file.
 
@@ -175,7 +178,9 @@ Codex targets are never superseded.
 
 1. `--name` selects that mailbox in `--team`, SEATWIRE_TEAM or `default`.
 2. More than one distinct session UUID in the environment, or an invalid one, fails.
-3. An inherited SEATWIRE_NAME without a session UUID selects that mailbox.
+3. An inherited SEATWIRE_NAME selects that mailbox in `--team` or SEATWIRE_TEAM.
+   Without either, it is in the team of the session UUID's binding when that binding names the same name, otherwise in `default`, so a name that SessionStart registered under a configured worktree's team resolves there.
+   Without a session UUID, that mailbox is selected.
    With a session UUID, that mailbox's target must hold the same session, or, when the mailbox has no target, its binding must name that mailbox.
 4. A session UUID selects its bound mailbox, if any, within the selected team, or in any team when no team is selected.
 5. Otherwise a session UUID selects the target holding it, in the same scope.
@@ -310,7 +315,8 @@ So do a lock timeout while opening the store at startup and, under `daemon --onc
 
 ### Notification states
 
-`status` lists every mailbox with its unread count, notification cursor, failure count, retry time, lease expiry, error and availability, without its target, so no transport credentials appear.
+`status` lists every mailbox with its unread count, notification cursor, failure count, retry time, lease expiry, error and availability.
+Of the target it shows only the session UUID as `session`, or null without a target, so no transport credentials appear.
 `status` and `doctor` report each mailbox's notification state, decided by the first matching row.
 
 | State | Condition |
@@ -353,7 +359,8 @@ The worker claims eligible mailboxes regardless of them and checks liveness itse
 
 Availability is reported separately from the mailbox and from the liveness check that delivery uses.
 
-`peers` lists a team's mailboxes by name with their project, kind, error and availability, never transport credentials.
+`peers` lists a team's mailboxes by name with their project, kind, target session UUID (`session`, null without a target), error and availability, never transport credentials.
+The session UUID is the one that `spawn --resume` takes; a mailbox's other bound session UUIDs are not listed.
 Without `--all`, it keeps only mailboxes whose availability is not `false` and whose project and the caller's cwd have the same real path, or the same resolved path when one cannot be resolved, a comparison that runs neither Git nor a shell.
 
 ### Messages

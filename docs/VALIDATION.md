@@ -644,3 +644,24 @@ The display regression starts an observer under the Node permission model that c
 Before the change, status reported the owner as offline with online false, peers omitted it and send reported that the recipient was not running.
 After the change, status reports online null with a pending notification, peers lists the owner with online null and send reports a pending notification.
 Existing tests that stand for an exited target with a malformed witness still see it as offline, unchanged.
+
+## Session continuation revision (2026-12-14)
+
+An isolated fixture with stand-in agents and a fake Codex executable, run against the fe05409 sources before this change, found the two problems that this revision addresses.
+A session started in a configured worktree with SEATWIRE_NAME but without SEATWIRE_TEAM was registered under the worktree's team, and its later whoami and inbox failed because command identity looked the name up in the default team.
+No CLI output carried the session UUID of a custom-named mailbox, which `spawn --resume` takes.
+The same fixture confirmed that resuming the same UUID, in ordinary and managed launches and in a configured worktree, returned to the original mailbox, so continuation itself was not changed.
+
+The five new regressions were run against the fe05409 sources before the change.
+peers and status rows had no session field, and the inherited SEATWIRE_NAME resolved in the default team both in Store and through the CLI after a configured SessionStart.
+A bound session that resumed while the settings named a missing root or were not valid JSON, while Git was not on PATH, or with a cwd that did not exist, was refused with the observation error.
+All five passed after the change.
+After the change, the same tests show that new sessions and bound sessions without a recognized source are still refused, and that a bound session whose mailbox a live successor holds is refused by the ownership check without any change.
+The existing missing-root test no longer includes the resume of a bound session; its other inputs, which are new sessions, are refused as before.
+
+A copy of an in-use database was taken through a read-only connection with the SQLite backup API.
+On the copy, status and peers --all for every team gave each of the 148 mailboxes the session UUID of its target, 130 of them non-null, and none of the 39 nonempty Claude Code messaging tokens in those targets appeared in the output.
+The schema is unchanged.
+
+The production database was only read to make the copy; no worker, Home Manager generation or hook trust was operated on.
+No real agent session has been registered or notified by this revision.

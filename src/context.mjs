@@ -38,12 +38,14 @@ export function currentIdentity(store, {team, who, env = process.env, required =
   if (sessions.length > 1) throw Error('ambiguous session identity: several agent session UUIDs in environment; select --team and --name');
   const inherited = env.SEATWIRE_NAME;
   if (inherited) {
-    const identity = {team: team || 'default', name: inherited};
+    const bound = sessions.length ? store.sessionIdentity(sessions[0]) : null;
+    // Without a selected team, the session's binding to the inherited name supplies the team
+    // that its SessionStart chose, such as a configured worktree's team.
+    const identity = {team: team || (bound?.name === inherited ? bound.team : 'default'), name: inherited};
     if (!sessions.length) return identity; // Preserve explicit offline environment roles.
     const target = store.target(identity.team, inherited);
     if (!target) {
       // The target may be cleared while the session is still bound to this mailbox.
-      const bound = store.sessionIdentity(sessions[0]);
       if (bound?.team === identity.team && bound.name === inherited) return identity;
       throw Error('session is not registered for SEATWIRE_NAME; wait for host registration or select --team and --name explicitly');
     }
