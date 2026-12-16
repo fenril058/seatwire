@@ -463,7 +463,8 @@ Claude から spawn した Codex に、親 Claude の通知用ソケットとト
 同一 UUID の通常の重複 SessionStart は通知進捗を維持します。
 固定名の mailbox を新 UUID に自動継承することはありません。
 失効前に claim を取得した worker の外部 I/O は、失効後に実行または完了する可能性があり、取り消せません。
-その worker の完了による DB 書き戻しは generation / lease fencing で拒否します。
+失効が通知先を外した場合、その worker の完了による DB 書き戻しは generation / lease fencing で拒否します。
+その launch 以外が書いた通知先は残るので、その通知先への claim と完了は通常どおり記録します。
 仕様は [ARCHITECTURE.md の managed session の登録](ARCHITECTURE.md#registration-of-managed-sessions)、判断の理由は [ADR 0006](docs/adr/0006-revoke-managed-launch-on-session-change.md) を参照してください。
 
 ## 更新・無効化・データ

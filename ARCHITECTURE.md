@@ -482,7 +482,7 @@ The host notification worker performs socket and queue operations outside agent 
 - Process witnesses, PID namespaces, procfs and Unix ownership checks are Linux-specific; native Windows is not supported.
 - The Claude Code socket and the Codex queue are version-dependent internal interfaces of the agents, reached through the pinned agmsg modules, and no range of compatible versions is claimed.
 - Exactly-once notification is not claimed: an ambiguous transport failure, an unrecorded completion, or a paused worker whose lease expired can repeat a notification.
-- A notification already claimed before a revocation can still be delivered; revocation fences only later claims and completions.
+- A notification already claimed before a revocation can still be delivered; a revocation that clears the target fences only later claims and completions.
 - A conversation switch inside a managed launch is noticed only when its SessionStart request passes the launch, kind, phase and project checks (section 5).
 - A live shared Codex app-server does not show that a thread has an attached UI or can run a turn; the host still queues to the exact thread, its availability is `null`, and read receipts remain the evidence of processing.
 - Ordinary registration needs a recognizable agent ancestor process; sessions are never attached, and transports never addressed, by guessing a process or a recent file.
