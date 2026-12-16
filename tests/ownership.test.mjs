@@ -42,7 +42,7 @@ for(const action of ['replace','offline','resume','launch','despawn','despawn-st
   }
   if(action==='expected') {
     store.db.prepare('INSERT INTO launches VALUES(?,?,?)').run('test','owner',JSON.stringify({id:launchId,kind:'codex',phase:'running',mailboxSession:next}));
-    store.db.prepare('INSERT INTO pending_registrations VALUES(?,?,?,?,?,?)').run(launchId,'test','owner',JSON.stringify({session:next,project:base}),null,Date.now());
+    store.db.prepare('INSERT INTO pending_registrations(launch_id,team,name,payload,error,created) VALUES(?,?,?,?,?,?)').run(launchId,'test','owner',JSON.stringify({session:next,project:base}),null,Date.now());
   }
   const before=snapshot(store),input=join(base,'input.json');
   writeFileSync(input,JSON.stringify({base,old,next,action,launchId}));

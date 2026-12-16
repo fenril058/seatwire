@@ -61,7 +61,7 @@ export function reconcileRegistrations(store) {
       else target.socketWitness = socketWitness(target.socket);
       store.register(request.team,request.name,launch.kind,target,{record,payload:request.payload});
     } catch (error) {
-      store.failRegistrationRequest(request.launch_id, request.payload, error.message);
+      store.failRegistrationRequest(request, error.message);
     }
   }
 }

@@ -319,7 +319,7 @@ for (const [registered,beforeRead] of [[false,true],[false,false],[true,false]])
   reconcileRegistrations(s);
   // Submit a real pending request for the same UUID while retaining the live target.
   // A changed target is not needed: this directly exercises a read-before-revoke race.
-  s.db.prepare('INSERT INTO pending_registrations VALUES(?,?,?,?,?,?)').run(r.launchId,'test','claude',JSON.stringify({session:a,project:process.cwd(),socket,token:'',transcript:''}),null,Date.now());
+  s.db.prepare('INSERT INTO pending_registrations(launch_id,team,name,payload,error,created) VALUES(?,?,?,?,?,?)').run(r.launchId,'test','claude',JSON.stringify({session:a,project:process.cwd(),socket,token:'',transcript:''}),null,Date.now());
  }
  s.register('test','sender','codex');
  const acked=s.send('test','sender','claude','handled');s.ack('test','claude',[acked]);

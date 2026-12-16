@@ -157,3 +157,20 @@ test('revocation keeps the target and notification state of a session registered
  s.finish(claim,null);
  assert.equal(s.db.prepare("SELECT notified FROM agents WHERE name='claude'").get().notified,claim.upto);
 });
+
+test('a validation failure does not land on the same request submitted again meanwhile',async t=>{
+ const {submitRegistration,reconcileRegistrations}=await import('../src/registration.mjs');
+ const {s,id,a}=managedFixture(t);
+ const submit=()=>submitRegistration(s,'test','claude','claude-code',id,{session_id:a,cwd:process.cwd()},{CLAUDE_CODE_MESSAGING_SOCKET:'/tmp/fixture.sock'});
+ submit();
+ // The hook repeats SessionStart after the validator has read the request and before it records a failure.
+ const read=s.rawLaunchRecord.bind(s);let repeated=false;
+ s.rawLaunchRecord=(...args)=>{if(!repeated){repeated=true;submit();}return read(...args);};
+ reconcileRegistrations(s);
+ assert.equal(repeated,true);
+ assert.equal(s.db.prepare('SELECT error FROM pending_registrations').get().error,null);
+ // The repeated request gets its own validation on the next pass.
+ s.rawLaunchRecord=read;
+ reconcileRegistrations(s);
+ assert.match(s.db.prepare('SELECT error FROM pending_registrations').get().error,/not running/);
+});
