@@ -71,7 +71,7 @@ A managed target adds its launch ID.
 | Offline | NULL | `register` without a session, or a spawn reservation for a new name | None |
 | Targeted | JSON | Ordinary registration, or validation of a managed request on the host | While unread messages are newer than the notification cursor |
 | Superseded | NULL; `error` names the successor | Another Claude Code session registering with the same process and socket (section 4) | None until a target is registered for the mailbox again |
-| Revoked | NULL; `error` explains the revocation | A managed launch observing a second session UUID (section 5) | None until a target is registered for the mailbox again |
+| Revoked | NULL; `error` explains the revocation | A managed launch observing a second session UUID while the mailbox has no target or that launch's target (section 5) | None until a target is registered for the mailbox again |
 
 Writing a target that differs from the stored one starts a new generation and resets the notification cursor, lease, retry state and error.
 Writing an identical target changes nothing, so a repeated SessionStart keeps notification progress and an outstanding lease.
@@ -238,9 +238,11 @@ The launch must match the launch ID and kind and be `launching` or `running`, an
 
 The first session UUID is recorded in `mailboxSession`.
 A request whose session UUID differs from `mailboxSession`, from this launch's target or from a pending request revokes the launch ([ADR 0006](docs/adr/0006-revoke-managed-launch-on-session-change.md)).
-Revocation sets `registrationRevoked`, clears the target and its retry state, deletes the pending request and starts a new generation, and commits before the hook reports the error.
+Revocation sets `registrationRevoked` and deletes the pending request, and commits before the hook reports the error.
+When the mailbox has no target or this launch's target, revocation also clears that target and its retry state and starts a new generation.
+A target that another registration wrote, such as an ordinary session that registered the name while the launch's request was pending, keeps its generation, lease and notification state, because revocation concerns only this launch.
 A revoked launch accepts no request, whatever session UUID or source it reports.
-Notification returns only when a target is registered for the mailbox again.
+A mailbox whose target revocation cleared is notified again only when a target is registered for it again.
 For a managed session, the user stops the old launch with `despawn`, confirms that its agent has exited, and starts a new launch under the same team and name with `spawn --resume` of the original session UUID.
 seatwire does not check that exit once the launch record and target are gone, and a forced despawn can remove the record while returning `forced stop requested; agent still exiting`.
 The new launch registers whichever session UUID its first request reports, validated like any other.

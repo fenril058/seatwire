@@ -77,6 +77,7 @@ test('first pending UUID binds the launch and a second UUID permanently clears i
  assert.equal(s.db.prepare('SELECT count(*) AS n FROM pending_registrations').get().n,0);
  const generation=s.db.prepare('SELECT generation FROM agents').get().generation;
  assert.equal(JSON.parse(s.db.prepare('SELECT record FROM launches').get().record).registrationRevoked,true);
+ assert.match(s.db.prepare('SELECT error FROM agents').get().error,/revoked/);
  const reopened=new Store(join(dir,'seatwire'));
  try {
   for(const source of ['startup','resume']) assert.throws(()=>submitRegistration(reopened,'test','claude','claude-code',id,{session_id:a,source,cwd:process.cwd()},{CLAUDE_CODE_MESSAGING_SOCKET:'/tmp/fixture.sock'}),/revoked/);
@@ -132,4 +133,27 @@ test('revocation clears the retry state with the target, as supersession does',a
  s.db.prepare("UPDATE agents SET failures=3,retry_at=? WHERE name='claude'").run(Date.now()+60000);
  assert.throws(()=>submit(b),/revoked/);
  assert.deepEqual({...s.db.prepare("SELECT target,failures,retry_at FROM agents WHERE name='claude'").get()},{target:null,failures:0,retry_at:0});
+});
+
+test('revocation keeps the target and notification state of a session registered without the launch',async t=>{
+ const {submitRegistration}=await import('../src/registration.mjs');
+ const {witness,pidNamespace}=await import('../src/identity.mjs');
+ const {s,id,a,b}=managedFixture(t);
+ const submit=session_id=>submitRegistration(s,'test','claude','claude-code',id,{session_id,cwd:process.cwd()},{CLAUDE_CODE_MESSAGING_SOCKET:'/tmp/fixture.sock'});
+ const ordinary=session=>s.registerSession('claude-code',{session,pid:process.pid,witness:witness(process.pid),pidNamespace:pidNamespace(),project:process.cwd()},{team:'test',who:'claude',source:'startup',project:{}});
+ submit(a);
+ // An ordinary session takes the name while the launch's request is pending, and has delivery progress and a lease.
+ ordinary(randomUUID());s.register('test','sender','codex');
+ s.send('test','sender','claude','delivered');s.finish(s.claim(),null);
+ s.send('test','sender','claude','in flight');const claim=s.claim();
+ const before={...s.db.prepare("SELECT * FROM agents WHERE name='claude'").get()};
+ assert.throws(()=>submit(b),/revoked/);
+ assert.deepEqual({...s.db.prepare("SELECT * FROM agents WHERE name='claude'").get()},before);
+ assert.equal(JSON.parse(s.db.prepare('SELECT record FROM launches').get().record).registrationRevoked,true);
+ assert.equal(s.db.prepare('SELECT count(*) AS n FROM pending_registrations').get().n,0);
+ assert.throws(()=>submit(a),/revoked/);
+ // The live owner still holds the name, and the lease it held completes.
+ assert.throws(()=>ordinary(randomUUID()),/owned by live session/);
+ s.finish(claim,null);
+ assert.equal(s.db.prepare("SELECT notified FROM agents WHERE name='claude'").get().notified,claim.upto);
 });
