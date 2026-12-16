@@ -257,6 +257,8 @@ The target combines the request with the agent's process, the validator's PID na
 Registration then checks again, inside its transaction, that the launch is not revoked and that the launch record and request payload are unchanged.
 Each SessionStart gives the request a new random request ID, even when its payload is unchanged.
 A failure is recorded on the request only while its payload and request ID are unchanged, so a request deleted, replaced with a different payload or submitted again meanwhile does not receive it.
+This holds only while both the validator and the hook that submits the request again know the request ID.
+A binary without the `request` column records a failure by launch ID and payload alone and keeps the earlier request ID when it submits a request again, so with such a binary on either side, a request submitted again with the same payload can still receive an earlier failure.
 A success requires an unchanged launch record and payload but not the same request ID, so it also completes a request submitted again with the same payload meanwhile.
 A request with an error is not validated again; a later SessionStart of the same launch and session UUID replaces it and clears the error.
 
