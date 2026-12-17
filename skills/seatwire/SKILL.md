@@ -9,6 +9,10 @@ Use the exact name returned by discovery in `seatwire send --to NAME 'message'`.
 Do not invent recipients or send messages without user authorization for collaboration.
 `peers --all` includes offline mailboxes and other projects in the selected team.
 Explicit `--team` and `--name` remain available for deliberately assigned roles and offline use.
+A `whoami` that succeeds with an explicit `--name` does not show that this session is registered.
+If you cannot identify the intended peer uniquely, do not send; ask the user.
+Do not pick a peer by list order, how recent its name looks, or its `online` value.
+When you know the peer's conversation UUID, match it with `session` in `peers`; a null `session` does not confirm it.
 
 Use `seatwire inbox` to retrieve unread messages, `seatwire reply ID 'text'` to reply to a received message, and `seatwire ack ID...` for the exact IDs successfully processed.
 Neither reading nor replying marks messages read.
