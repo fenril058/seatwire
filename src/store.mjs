@@ -154,10 +154,14 @@ export class Store {
       .run(randomUUID(),error,team,who);
   }
   // Revoke automatic registration for a launch that observed another session UUID, inside the
-  // caller's transaction.
+  // caller's transaction. The mailbox becomes revoked only while it has no target or this
+  // launch's target: a target that another registration wrote, such as an ordinary session that
+  // took the name, keeps its generation, lease and notification state (ADR 0005).
   revokeLaunchRegistration(team, who, launchId) {
     this.setLaunchRegistration(team, who, {registrationRevoked: true});
-    this.#clearTarget(team, who, 'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch');
+    const current = this.target(team, who);
+    if (!current || current.launchId === launchId)
+      this.#clearTarget(team, who, 'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch');
     this.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(launchId);
   }
   // A SessionStart request awaiting host validation; repeating it replaces the payload and clears its error.
