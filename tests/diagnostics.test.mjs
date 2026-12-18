@@ -63,7 +63,7 @@ for(const [stage,registration,detail] of [
  if(stage==='request-no-longer-pending') store.db.prepare('DELETE FROM pending_registrations').run();
  if(stage==='revoked') assert.throws(()=>submitRegistration(store,'test','reviewer','codex',started.launchId,{session_id:randomUUID(),cwd:process.cwd()},{}),/revoked/);
  // Ready/revoked must take precedence even if an old request error remains.
- if(stage==='ready'||stage==='revoked') store.db.prepare('INSERT OR REPLACE INTO pending_registrations VALUES(?,?,?,?,?,?)')
+ if(stage==='ready'||stage==='revoked') store.db.prepare('INSERT OR REPLACE INTO pending_registrations(launch_id,team,name,payload,error,created) VALUES(?,?,?,?,?,?)')
   .run(started.launchId,'test','reviewer',JSON.stringify({session:randomUUID(),token:'fixture-secret'}),'stale fixture error',Date.now());
  seedProgress(store);
  const before=snapshot(store);

@@ -77,7 +77,7 @@ for(const legacy of [false,true])for(const phase of ['running','launching','fail
   await new Promise(r=>server.listen(socket,r));t.after(()=>new Promise(r=>server.close(r)));
   const identity=()=>{const r=previousBoot();if(legacy)delete r.pidNamespace;else r.pidNamespace='pid:[different]';return r;};
   const record={id:randomUUID(),phase,socket,starter:identity(),...(phase==='running'?{...identity(),agent:identity()}: {})};
-  s.db.prepare('INSERT INTO pending_registrations VALUES(?,?,?,?,?,?)').run(record.id,'test','owner','{}','retained pending error',Date.now());
+  s.db.prepare('INSERT INTO pending_registrations(launch_id,team,name,payload,error,created) VALUES(?,?,?,?,?,?)').run(record.id,'test','owner','{}','retained pending error',Date.now());
   const inode=lstatSync(socket).ino,before=snapshot(s,false);
   for(const force of [false,true]) {
     s.db.prepare('INSERT OR REPLACE INTO launches VALUES(?,?,?)').run('test','owner',JSON.stringify(record));

@@ -86,6 +86,10 @@ export class Store {
         ON CONFLICT(session) DO UPDATE SET kind=excluded.kind,team=excluded.team,name=excluded.name
           WHERE kind IS NOT excluded.kind OR team IS NOT excluded.team OR name IS NOT excluded.name`)
         .run(Date.now());
+      // Expand step without a version change: schema-2 binaries neither read nor write this
+      // nullable column, so a request they submit again keeps its earlier ID.
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('pending_registrations') WHERE name='request'").get())
+        this.db.exec('ALTER TABLE pending_registrations ADD COLUMN request TEXT');
     });
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL');
   }
@@ -164,15 +168,17 @@ export class Store {
       this.#clearTarget(team, who, 'launch registration revoked after session UUID change; explicitly stop and resume in a new managed launch');
     this.db.prepare('DELETE FROM pending_registrations WHERE launch_id=?').run(launchId);
   }
-  // A SessionStart request awaiting host validation; repeating it replaces the payload and clears its error.
+  // A SessionStart request awaiting host validation; repeating it replaces the payload, clears its
+  // error and gives it a new request ID, even when the payload is identical.
   requestRegistration(launchId, team, who, payload) {
-    this.db.prepare(`INSERT INTO pending_registrations(launch_id,team,name,payload,created) VALUES(?,?,?,?,?)
-      ON CONFLICT(launch_id) DO UPDATE SET payload=excluded.payload,error=NULL,created=excluded.created`)
-      .run(launchId,team,who,payload,Date.now());
+    this.db.prepare(`INSERT INTO pending_registrations(launch_id,team,name,payload,created,request) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(launch_id) DO UPDATE SET payload=excluded.payload,error=NULL,created=excluded.created,request=excluded.request`)
+      .run(launchId,team,who,payload,Date.now(),randomUUID());
   }
-  // Record why host validation refused a request, unless the request was replaced meanwhile.
-  failRegistrationRequest(launchId, payload, error) {
-    this.db.prepare('UPDATE pending_registrations SET error=? WHERE launch_id=? AND payload=?').run(error,launchId,payload);
+  // Record why host validation refused a request, unless the request was submitted again meanwhile.
+  // The payload stays in the comparison for requests that schema-2 binaries without request IDs replace.
+  failRegistrationRequest({launch_id, payload, request}, error) {
+    this.db.prepare('UPDATE pending_registrations SET error=? WHERE launch_id=? AND payload=? AND request IS ?').run(error,launch_id,payload,request ?? null);
   }
   // Mailboxes that have a notification target, optionally within one team, with the target parsed.
   targets(team) {
