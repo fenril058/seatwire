@@ -247,7 +247,8 @@ export class Store {
     if (kind === 'claude-code' && target?.socket) this.supersede(team,who,target);
   }
   // A Claude process keeps one messaging socket across /clear, so the latest session owns it.
-  // Earlier sessions keep their mailboxes but are no longer nudged into the new conversation.
+  // Earlier sessions keep their mailboxes but lose their targets, so no new claim is made for them
+  // until they register again; one claimed before this commit can still reach the new conversation.
   supersede(team, who, target) {
     const stale = this.db.prepare(`SELECT team,name FROM agents WHERE kind='claude-code' AND NOT (team=? AND name=?)
       AND json_extract(target,'$.socket')=? AND json_extract(target,'$.socketWitness')=?

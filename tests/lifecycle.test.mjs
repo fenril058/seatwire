@@ -90,7 +90,7 @@ test('a new Claude session in the same process takes over its socket without tak
   assert.ok(peers.includes('claude-code-after'));
   assert.ok(!peers.includes('claude-code-before'));
   assert.equal(store.delivery('default','claude-code-before').notification,'none');
-  // The superseded mailbox keeps its message, unread, and is never nudged into the new conversation.
+  // The superseded mailbox keeps its message, unread, and gets no new claim while its target is cleared.
   assert.equal(store.inbox('default','claude-code-before')[0].id,unread);
   assert.equal(store.claim(),null);
   assert.match(store.status().find(a=>a.name==='claude-code-before').error,/claude-code-after/);
