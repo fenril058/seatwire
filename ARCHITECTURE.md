@@ -170,6 +170,7 @@ Managed launch registration does not read the settings.
 
 Claude Code can keep one process, messaging socket and token across /clear while the session UUID changes ([ADR 0007](docs/adr/0007-claude-clear-supersedes-same-socket-targets.md)).
 Registering a Claude Code target with a socket clears the target of every other Claude Code mailbox that has the same process witness, socket and socket identity and a different session UUID.
+The earlier target is cleared only when that registration commits, after /clear has already switched the conversation, so an earlier mailbox's notification can still reach the new conversation (section 10).
 Codex targets are never superseded.
 
 ### Command identity
@@ -482,7 +483,8 @@ The host notification worker performs socket and queue operations outside agent 
 - Process witnesses, PID namespaces, procfs and Unix ownership checks are Linux-specific; native Windows is not supported.
 - The Claude Code socket and the Codex queue are version-dependent internal interfaces of the agents, reached through the pinned agmsg modules, and no range of compatible versions is claimed.
 - Exactly-once notification is not claimed: an ambiguous transport failure, an unrecorded completion, or a paused worker whose lease expired can repeat a notification.
-- A notification already claimed before a revocation can still be delivered; a revocation that clears the target fences only later claims and completions.
+- A notification already claimed before a revocation or a Claude Code supersession can still be delivered; a revocation that clears the target and a supersession fence only later claims and completions.
+- A Claude Code supersession takes effect when the new session's SessionStart registration commits, after /clear has switched the conversation inside the agent, so a notification for the earlier mailbox claimed before that commit and written to the socket after /clear can reach the new conversation; no check that seatwire makes before the write closes this window.
 - A conversation switch inside a managed launch is noticed only when its SessionStart request passes the launch, kind, phase and project checks (section 5).
 - A live shared Codex app-server does not show that a thread has an attached UI or can run a turn; the host still queues to the exact thread, its availability is `null`, and read receipts remain the evidence of processing.
 - Ordinary registration needs a recognizable agent ancestor process; sessions are never attached, and transports never addressed, by guessing a process or a recent file.
