@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -10,6 +10,17 @@ import { Store } from '../src/store.mjs';
 import { launch, despawn, quote } from '../src/spawn.mjs';
 import { currentProcess, exitedProcess } from './fixtures/process.mjs';
 
+// PIDs of the tmux servers that the tests in this file start; none may outlive the file.
+const serverPids=[];
+function recordServer(socket, tmux='tmux') {
+  const pid=Number(spawnSync(tmux,['-S',socket,'display-message','-p','#{pid}'],{encoding:'utf8'}).stdout);
+  assert(pid>0);serverPids.push(pid);
+}
+after(async()=>{
+  const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
+  for(let i=0;i<50&&serverPids.some(alive);i++)await new Promise(r=>setTimeout(r,20));
+  assert.deepEqual(serverPids.filter(alive),[]);
+});
 function snapshot(s, launches=true) {
   return Object.fromEntries(['agents','pending_registrations','messages',...(launches?['launches']:[])].map(table=>[table,s.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
 }
@@ -19,15 +30,17 @@ async function fixture(t) {
   // Expose the file-creation/write window observed in the CI update-package build.
   writeFileSync(fake,`#!${process.execPath}\nimport {writeFileSync} from 'node:fs';\nprocess.on('SIGINT',()=>{writeFileSync(${JSON.stringify(interrupted)},'');setTimeout(()=>writeFileSync(${JSON.stringify(interrupted)},'yes'),100);});\nwriteFileSync(${JSON.stringify(ready)},'ready');\nsetInterval(()=>{},1000);\n`,{mode:0o700});
   process.env.SEATWIRE_CODEX=fake;process.env.XDG_RUNTIME_DIR=dir;
-  let original;
+  // A test adds the sockets of servers it starts, so they stop before their directory is removed.
+  let original;const sockets=[];
   t.after(()=>{
-    // Only this test's private server; never rely on a rejected legacy record for cleanup.
-    if(original)spawnSync('tmux',['-S',original.socket,'kill-session','-t','=agent']);
+    // Only this test's private servers; never rely on a rejected legacy record for cleanup.
+    for(const socket of [original?.socket,...sockets])if(socket)spawnSync('tmux',['-S',socket,'kill-session','-t','=agent']);
     for(const key of Object.keys(process.env))if(!(key in previous))delete process.env[key];
     Object.assign(process.env,previous);s.close();rmSync(dir,{recursive:true,force:true});
   });
   launch(s,'test','owner','codex',{cli:resolve('src/cli.mjs')});
   original=JSON.parse(s.db.prepare('SELECT record FROM launches').get().record);
+  recordServer(original.socket);
   for(let i=0;i<100&&!existsSync(ready);i++)await new Promise(r=>setTimeout(r,20));
   assert(existsSync(ready));
   // Exactly the pre-ownership JSON structure: no namespace at any recorded level.
@@ -38,7 +51,7 @@ async function fixture(t) {
   s.register('test','owner','codex',{...currentProcess(),session:randomUUID(),project:dir});
   s.register('test','sender','codex');s.send('test','sender','owner','handled');s.ack('test','owner',[1]);s.send('test','sender','owner','unread');
   s.db.prepare("UPDATE agents SET notified=1,lease='fixture-lease',lease_until=?,retry_at=?,failures=2,error='fixture error' WHERE name='owner'").run(Date.now()+60000,Date.now()+60000);
-  return {s,dir,legacy,save,interrupted,original,fake};
+  return {s,dir,legacy,save,interrupted,original,fake,sockets};
 }
 
 test('legacy running server: verified interrupt preserves every row and namespace-less record',async t=>{
@@ -127,10 +140,10 @@ const r=spawnSync(${JSON.stringify(real)},args,{stdio:'inherit'});process.exit(r
   }
 });
 test('legacy execution connection rejects another server even with the same launch ID',async t=>{
-  const {s,dir,legacy,fake,interrupted}=await fixture(t),before=snapshot(s);
+  const {s,dir,legacy,fake,interrupted,sockets}=await fixture(t),before=snapshot(s);
   const real=spawnSync('sh',['-c','command -v tmux'],{encoding:'utf8'}).stdout.trim(),other=join(dir,'other'),bin=join(dir,'bin');mkdirSync(bin);
   assert.equal(spawnSync(real,['-S',other,'-f','/dev/null','new-session','-d','-s','agent','exec '+quote(fake),';','set-option','-g','@seatwire-launch',legacy.id]).status,0);
-  t.after(()=>spawnSync(real,['-S',other,'kill-session','-t','=agent']));
+  recordServer(other,real);sockets.push(other);
   writeFileSync(join(bin,'tmux'),`#!${process.execPath}
 import {spawnSync} from 'node:child_process';
 const args=process.argv.slice(2);
